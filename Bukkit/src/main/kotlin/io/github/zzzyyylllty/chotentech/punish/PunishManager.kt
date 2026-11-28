@@ -4,6 +4,7 @@ import io.github.zzzyyylllty.chotentech.ChoTenTech.config
 import io.github.zzzyyylllty.chotentech.data.DataManager
 import io.github.zzzyyylllty.chotentech.function.player.sendComponent
 import io.github.zzzyyylllty.chotentech.util.CurrencyUtil
+import io.github.zzzyyylllty.chotentech.util.ItemSerializer
 import io.github.zzzyyylllty.chotentech.util.jsonUtils
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
@@ -282,11 +283,11 @@ object PunishManager {
         // Restore inventory
         if (snapshot.inventory != null && player != null) {
             try {
-                val items = jsonUtils.fromJson(snapshot.inventory, Array<org.bukkit.inventory.ItemStack>::class.java)
-                if (items != null) {
+                val items = deserializeItems(snapshot.inventory)
+                if (items.isNotEmpty()) {
                     val leftover = mutableListOf<org.bukkit.inventory.ItemStack>()
                     for (item in items) {
-                        if (item != null) leftover.addAll(player.inventory.addItem(item).values)
+                        leftover.addAll(player.inventory.addItem(item).values)
                     }
                     // 物品栏放不下的先放末影箱，再掉落到地上，避免还原时丢物
                     if (leftover.isNotEmpty()) {
@@ -297,21 +298,23 @@ object PunishManager {
                         player.sendComponent("<#EFDF8F>物品栏已满，部分还原物品已放入末影箱或掉落在地上")
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                warning("Failed to restore inventory for wipe $punishmentId: ${e.message}")
+            }
         }
 
         // Restore ender chest
         if (snapshot.enderChest != null && player != null) {
             try {
-                val items = jsonUtils.fromJson(snapshot.enderChest, Array<org.bukkit.inventory.ItemStack>::class.java)
-                if (items != null) {
-                    items.forEachIndexed { index, item ->
-                        if (item != null && index < player.enderChest.size) {
-                            player.enderChest.setItem(index, item)
-                        }
+                val items = deserializeItems(snapshot.enderChest)
+                items.forEachIndexed { index, item ->
+                    if (index < player.enderChest.size) {
+                        player.enderChest.setItem(index, item)
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                warning("Failed to restore ender chest for wipe $punishmentId: ${e.message}")
+            }
         }
 
         deactivatePunishment(punishmentId)
@@ -363,13 +366,31 @@ object PunishManager {
     }
 
     private fun serializeInventory(player: Player): String {
-        val items = player.inventory.contents.filterNotNull().toTypedArray()
-        return jsonUtils.toJson(items, Array<org.bukkit.inventory.ItemStack>::class.java)
+        return serializeItems(player.inventory.contents.filterNotNull().toTypedArray())
     }
 
     private fun serializeEnderChest(player: Player): String {
-        val items = player.enderChest.contents.filterNotNull().toTypedArray()
-        return jsonUtils.toJson(items, Array<org.bukkit.inventory.ItemStack>::class.java)
+        return serializeItems(player.enderChest.contents.filterNotNull().toTypedArray())
+    }
+
+    /**
+     * ItemStack 不能交给 Gson 反射序列化：现代 ItemStack 内部含 java.util.Optional 等字段，
+     * Java 17+ 的强封装会让 Gson 的 setAccessible 直接抛 InaccessibleObjectException。
+     * 统一走 Paper 的 serializeAsBytes -> Base64，再把字符串数组交给 Gson。
+     */
+    private fun serializeItems(items: Array<org.bukkit.inventory.ItemStack>): String {
+        return jsonUtils.toJson(items.mapNotNull { ItemSerializer.serializeNbt(it) }.toTypedArray())
+    }
+
+    private fun deserializeItems(json: String): List<org.bukkit.inventory.ItemStack> {
+        // 新格式：Base64(NBT) 字符串数组
+        runCatching { jsonUtils.fromJson(json, Array<String>::class.java) }.getOrNull()?.let { encoded ->
+            return encoded.mapNotNull { ItemSerializer.deserializeAny(it) }
+        }
+        // 兼容旧格式：Gson 反射 ItemStack 数组（Java 25 下通常已无法解析，仅尽力而为）
+        return runCatching {
+            jsonUtils.fromJson(json, Array<org.bukkit.inventory.ItemStack>::class.java)?.filterNotNull() ?: emptyList()
+        }.getOrElse { emptyList() }
     }
 
     private fun captureAllCurrencies(player: Player): Map<String, Long> {
