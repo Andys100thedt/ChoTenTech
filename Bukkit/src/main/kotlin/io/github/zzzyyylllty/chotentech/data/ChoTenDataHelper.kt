@@ -25,6 +25,9 @@ import ink.ptms.chemdah.api.ChemdahAPI
 import taboolib.expansion.TableName
 import java.util.Optional
 import java.util.UUID
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import io.github.zzzyyylllty.chotentech.util.toComponent
 import net.kyori.adventure.key.Key as AdventureKey
 import net.kyori.adventure.sound.Sound as AdventureSound
@@ -54,10 +57,8 @@ import taboolib.expansion.Length
 import taboolib.expansion.db
 import taboolib.expansion.mapper
 import java.util.Collections
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import java.util.LinkedHashSet
 import kotlin.math.roundToLong
 
 fun emptyData(player: Player, profileId: String = "1", profileName: String = "Default"): PlayerData {
@@ -109,191 +110,356 @@ object DataManager {
     private const val USER_DATA_CACHE_TTL = 10 * 60 * 1000L
     private const val MISS_CACHE_TTL = 30 * 1000L
 
-    // 待加载区块，改成 ChunkPos，避免持有 Bukkit Chunk 对象
-    val prepareLoadChunk = Collections.synchronizedSet(HashSet<ChunkPos>())
+    // Startup scan is drained on the server thread in small batches. Chunk objects are never
+    // retained between ticks; only stable world/chunk coordinates are queued.
+    private val prepareLoadChunk = Collections.synchronizedSet(LinkedHashSet<ChunkPos>())
+    private var autoLoadTask: PlatformExecutor.PlatformTask? = null
+    private var startupChunkScanComplete = false
+    private const val STARTUP_CHUNK_LOADS_PER_TICK = 16
+    private const val MAX_CHUNK_LOAD_FAILURES = 3
+    private const val MAX_CHUNK_SAVE_FAILURES = 3
 
-    // 正在保存的区块，防止重复提交
-    private val savingChunks = Collections.synchronizedSet(HashSet<ChunkPos>())
+    /** Main-thread-owned work queue; each autosave pass consumes only a fixed-size batch. */
+    private val dirtyChunkQueue = LinkedHashSet<ChunkPos>()
+    private val chunkLoadFailures = HashMap<ChunkPos, Int>()
+    private val chunkSaveFailures = HashMap<ChunkPos, Int>()
+    /** Snapshots retained across failed unload writes and server restarts. Server-thread owned. */
+    private val recoveredChunks = LinkedHashMap<ChunkPos, String>()
+    private var recoveryJournalCorrupt = false
+    private val recoveryJournal by lazy { File(taboolib.common.platform.function.getDataFolder(), "chunk-recovery.json") }
 
-    @OptIn(ExperimentalAtomicApi::class)
-    private val isLoadReleased = AtomicBoolean(true)
+    private val chunkDataKey by lazy {
+        NamespacedKey.fromString("choten:chunkdata") ?: error("Invalid chunk data namespaced key")
+    }
 
-    private fun chunkPosOf(chunk: Chunk) = ChunkPos(chunk.world.name, chunk.x, chunk.z)
+    private fun requirePrimaryThread(operation: String) {
+        check(Bukkit.isPrimaryThread()) { "$operation must run on the server thread" }
+    }
 
+    private fun chunkPosOf(chunk: Chunk): ChunkPos {
+        requirePrimaryThread("Chunk access")
+        return ChunkPos(chunk.world.name, chunk.x, chunk.z, chunk.world.uid.toString())
+    }
+
+    /** Called from ChunkLoadEvent. Read PDC immediately while the event's chunk is on the main thread. */
     fun loadChunkDataQuery(chunk: Chunk) {
+        if (!Bukkit.isPrimaryThread()) {
+            warning("区块加载数据查询必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
+            return
+        }
+
         val pos = chunkPosOf(chunk)
-        if (loadedChunk[pos] != null) return
-        prepareLoadChunk.add(pos)
+        synchronized(prepareLoadChunk) { prepareLoadChunk.remove(pos) }
+        try {
+            loadChunkData(chunk)
+        } catch (e: CorruptChunkDataException) {
+            // Preserve the original PDC value for repair; retrying a structurally corrupt snapshot
+            // cannot help and must never install an empty replacement in the cache.
+            chunkLoadFailures.remove(pos)
+            warning("区块数据快照损坏，已保留原始 PDC ${pos.world}:${pos.x},${pos.y} -> ${e.message}")
+        } catch (e: Exception) {
+            queueChunkLoadRetry(pos, e)
+        }
     }
 
     /**
-     * 定时批量把待加载区块读入内存
+     * Load chunks which were already resident before this plugin registered its listeners.
+     * Enumeration, chunk lookups and PDC reads all happen on the server thread.
      */
-    @OptIn(ExperimentalAtomicApi::class)
-    private var autoLoadTask: PlatformExecutor.PlatformTask? = null
-
-    @OptIn(ExperimentalAtomicApi::class)
-    fun autoLoadChunk() {
-        autoLoadTask = submitAsync(period = 60) {
-            if (!isLoadReleased.compareAndSet(true, false)) {
-                return@submitAsync
+    private fun loadRecoveryJournal() {
+        requirePrimaryThread("Chunk recovery journal load")
+        recoveredChunks.clear()
+        recoveryJournalCorrupt = false
+        if (!recoveryJournal.exists()) return
+        try {
+            val records = jsonUtils.fromJson(recoveryJournal.readText(Charsets.UTF_8), Array<ChunkRecoveryRecord>::class.java)
+                ?: emptyArray()
+            records.forEach { record ->
+                if (record.world.isBlank() || record.worldId.isBlank() || record.dataJson.isBlank()) return@forEach
+                val pos = ChunkPos(record.world, record.x, record.z, record.worldId)
+                // Validate before retaining the snapshot; corrupt recovery data must not replace PDC.
+                decodeChunkDataSnapshot(record.dataJson)
+                recoveredChunks[pos] = record.dataJson
             }
+        } catch (e: Exception) {
+            recoveryJournalCorrupt = true
+            warning("区块恢复日志损坏；原文件已保留且不会被覆盖: ${e.message}")
+        }
+    }
 
-            val snapshot = synchronized(prepareLoadChunk) {
-                val list = prepareLoadChunk.toList()
-                prepareLoadChunk.clear()
-                list
-            }
-
-            if (snapshot.isEmpty()) {
-                isLoadReleased.store(true)
-                return@submitAsync
-            }
-
-            val batchSize = maxOf(1, (snapshot.size + 4) / 5)
-            val batches = snapshot.chunked(batchSize)
-            val latch = CountDownLatch(batches.size)
-
-            // 区块 PDC 读写必须发生在主线程；分批调度避免长时间阻塞
-            batches.forEachIndexed { index, batch ->
-                submit {
-                    try {
-                        devLog("第 ${index + 1} 批区块加载开始，数量=${batch.size}")
-                        batch.forEach { pos ->
-                            val chunk = Bukkit.getWorld(pos.world)?.getChunkAt(pos.x, pos.y)
-                            if (chunk != null && chunk.isLoaded) {
-                                loadChunkData(chunk)
-                            }
-                        }
-                        devLog("第 ${index + 1} 批区块加载完成")
-                    } catch (e: Exception) {
-                        devLog("第 ${index + 1} 批区块加载失败：${e.message}")
-                    } finally {
-                        latch.countDown()
-                    }
+    /** Durably snapshot dirty cache entries so a failed unload write survives plugin shutdown. */
+    private fun persistRecoveryJournal(): Boolean {
+        requirePrimaryThread("Chunk recovery journal save")
+        if (recoveryJournalCorrupt) return false
+        try {
+            loadedChunk.forEach { (pos, province) ->
+                if (province.dirty && pos.worldId != null) {
+                    recoveredChunks[pos] = jsonUtils.toJson(province.data, ChunkData::class.java)
                 }
             }
+            val records = recoveredChunks.map { (pos, dataJson) ->
+                ChunkRecoveryRecord(pos.world, pos.worldId ?: return false, pos.x, pos.y, dataJson)
+            }
+            recoveryJournal.parentFile?.mkdirs()
+            if (records.isEmpty()) {
+                if (recoveryJournal.exists()) recoveryJournal.delete()
+                return !recoveryJournal.exists()
+            }
+            val temporary = File(recoveryJournal.parentFile, "${recoveryJournal.name}.tmp")
+            temporary.writeText(jsonUtils.toJson(records.toTypedArray(), Array<ChunkRecoveryRecord>::class.java), Charsets.UTF_8)
+            try {
+                Files.move(temporary.toPath(), recoveryJournal.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: Exception) {
+                Files.move(temporary.toPath(), recoveryJournal.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            return true
+        } catch (e: Exception) {
+            warning("写入区块恢复日志失败: ${e.message}")
+            return false
+        }
+    }
 
-            // 等待必须在异步线程，避免阻塞主线程
-            submitAsync {
-                latch.await()
-                isLoadReleased.store(true)
-                devLog("所有待加载区块处理完成")
+    private fun resolveChunkPos(worldName: String, x: Int, z: Int): ChunkPos? {
+        val world = Bukkit.getWorld(worldName) ?: return null
+        return ChunkPos(world.name, x, z, world.uid.toString())
+    }
+
+    fun autoLoadChunk() {
+        autoLoadTask?.cancel()
+        autoLoadTask = null
+        loadRecoveryJournal()
+        startupChunkScanComplete = false
+        ensureChunkLoadTask()
+    }
+
+    private fun ensureChunkLoadTask() {
+        if (autoLoadTask != null) return
+        autoLoadTask = submit(period = 1) { processChunkLoadBatch() }
+    }
+
+    private fun processChunkLoadBatch() {
+        if (!startupChunkScanComplete) {
+            try {
+                Bukkit.getWorlds().forEach { world ->
+                    world.loadedChunks.forEach { chunk ->
+                        val pos = chunkPosOf(chunk)
+                        if (loadedChunk[pos] == null) {
+                            synchronized(prepareLoadChunk) { prepareLoadChunk.add(pos) }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // Do not repeat a potentially expensive full-world scan every tick on failure.
+                warning("扫描已加载区块失败；后续 ChunkLoadEvent 仍会按需加载: ${e.message}")
+            } finally {
+                startupChunkScanComplete = true
             }
         }
+
+        val batch = synchronized(prepareLoadChunk) {
+            val selected = prepareLoadChunk.take(STARTUP_CHUNK_LOADS_PER_TICK)
+            prepareLoadChunk.removeAll(selected.toSet())
+            selected
+        }
+        batch.forEach { pos ->
+            val world = Bukkit.getWorld(pos.world) ?: run {
+                chunkLoadFailures.remove(pos)
+                return@forEach
+            }
+            // Do not force-load a chunk as a side effect of restoring the startup cache.
+            if (!world.isChunkLoaded(pos.x, pos.y)) {
+                chunkLoadFailures.remove(pos)
+                return@forEach
+            }
+            try {
+                loadChunkData(world.getChunkAt(pos.x, pos.y))
+            } catch (e: CorruptChunkDataException) {
+                chunkLoadFailures.remove(pos)
+                warning("区块数据快照损坏，已保留原始 PDC ${pos.world}:${pos.x},${pos.y} -> ${e.message}")
+            } catch (e: Exception) {
+                queueChunkLoadRetry(pos, e)
+            }
+        }
+
+        if (startupChunkScanComplete && synchronized(prepareLoadChunk) { prepareLoadChunk.isEmpty() }) {
+            autoLoadTask?.cancel()
+            autoLoadTask = null
+        }
+    }
+
+    /** Retry transient chunk/PDC read failures a small, fixed number of times only. */
+    private fun queueChunkLoadRetry(pos: ChunkPos, error: Exception) {
+        val failures = (chunkLoadFailures[pos] ?: 0) + 1
+        if (failures >= MAX_CHUNK_LOAD_FAILURES) {
+            chunkLoadFailures.remove(pos)
+            warning("读取区块失败 ${pos.world}:${pos.x},${pos.y}，已停止重试($failures 次): ${error.message}")
+            return
+        }
+        chunkLoadFailures[pos] = failures
+        synchronized(prepareLoadChunk) { prepareLoadChunk.add(pos) }
+        ensureChunkLoadTask()
     }
 
     fun loadChunkData(chunk: Chunk) {
+        if (!Bukkit.isPrimaryThread()) {
+            warning("区块数据读取必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
+            return
+        }
+
         val pos = chunkPosOf(chunk)
-        if (loadedChunk[pos] != null) return
+        loadedChunk[pos]?.let { existing ->
+            chunkLoadFailures.remove(pos)
+            synchronized(prepareLoadChunk) { prepareLoadChunk.remove(pos) }
+            if (existing.dirty) {
+                // A newly loaded chunk is a fresh opportunity to persist retained dirty data.
+                chunkSaveFailures.remove(pos)
+                dirtyChunkQueue.add(pos)
+            }
+            return
+        }
 
-        val long = asLong(chunk.x, chunk.z)
-        devLog("[CHUNK] 区块 ${chunk.world.name} - ${chunk.x}, ${chunk.z} 正在读取")
-        val data = chunk.persistentDataContainer.get(NamespacedKey.fromString("choten:chunkdata")!!, ChunkDataPDCType())
-
-//        val data = tableChunkData.select(dataSource) {
-//            where("position" eq long)
-//            where("world" eq chunk.world.name)
-//            rows("data")
-//            limit(1)
-//        }.firstOrNull {
-//            getString("data")
-//        }
-
-        loadedChunk[pos] = if (data == null) {
-            devLog("[CHUNK] 区块 ${chunk.world.name} - ${chunk.x}, ${chunk.z} 不存在数据库，将创建")
-            ChunkProvince(chunk.world.name, chunk.x, chunk.z, ChunkData(), true)
+        devLog("[CHUNK] 区块 ${pos.world} - ${pos.x}, ${pos.y} 正在读取")
+        val recoveryJson = recoveredChunks[pos]
+        val data = if (recoveryJson != null) {
+            decodeChunkDataSnapshot(recoveryJson)
         } else {
-            ChunkProvince(
-                chunk.world.name,
-                chunk.x,
-                chunk.z,
-                data,
-                false
-            )
+            chunk.persistentDataContainer.get(chunkDataKey, ChunkDataPDCType())
+        }
+        val province = if (data == null) {
+            devLog("[CHUNK] 区块 ${pos.world} - ${pos.x}, ${pos.y} 不存在持久化数据，将创建空数据")
+            ChunkProvince(pos.world, pos.x, pos.y, ChunkData(), false)
+        } else {
+            ChunkProvince(pos.world, pos.x, pos.y, data, recoveryJson != null)
+        }
+        loadedChunk[pos] = province
+        chunkLoadFailures.remove(pos)
+        synchronized(prepareLoadChunk) { prepareLoadChunk.remove(pos) }
+        if (province.dirty) {
+            chunkSaveFailures.remove(pos)
+            dirtyChunkQueue.add(pos)
         }
     }
 
-    /**
-     * 标记区块脏数据，不立即写库
-     */
+    /** 标记区块为 dirty；实际写入 chunk PDC 会在主线程完成。 */
     fun markChunkDirty(world: String, x: Int, z: Int) {
-        val pos = ChunkPos(world, x, z)
-        loadedChunk[pos]?.dirty = true
-    }
-
-    fun saveChunkData(world: String, x: Int, z: Int) {
-        Bukkit.getWorld(world)?.getChunkAt(x, z)?.let { saveChunkData(it) }
-    }
-
-    /**
-     * 保存单个区块，带防重复提交
-     */
-    fun saveChunkData(chunk: Chunk) {
-        val pos = ChunkPos(chunk.world.name, chunk.x, chunk.z)
-        val province = loadedChunk[pos] ?: return
-
-        if (!savingChunks.add(pos)) return
-
-        submitAsync {
-            try {
-
-//                tableChunkData.insert(dataSource, "position", "world", "data") {
-//                    value(
-//                        asLong(x, z),
-//                        world,
-//                        dataJson
-//                    )
-//                    onDuplicateKeyUpdate {
-//                        update("data", dataJson)
-//                    }
-//                }
-
-                chunk.persistentDataContainer.set(NamespacedKey.fromString("choten:chunkdata")!!, ChunkDataPDCType(), province.data)
-
-                province.dirty = false
-            } catch (e: Exception) {
-                warning("保存区块失败 ${chunk.world.name}:${chunk.x},${chunk.z} -> ${e.message}")
-            } finally {
-                savingChunks.remove(pos)
+        if (!Bukkit.isPrimaryThread()) {
+            submit { markChunkDirty(world, x, z) }
+            return
+        }
+        val pos = resolveChunkPos(world, x, z) ?: return
+        loadedChunk[pos]?.let { province ->
+            province.dirty = true
+            chunkSaveFailures.remove(pos)
+            dirtyChunkQueue.add(pos)
+            if (pos in recoveredChunks) {
+                recoveredChunks[pos] = jsonUtils.toJson(province.data, ChunkData::class.java)
+                if (!persistRecoveryJournal()) warning("更新区块恢复日志失败 ${pos.world}:${pos.x},${pos.y}")
             }
         }
     }
+    /** Coordinates can safely cross threads; all Bukkit lookups are deferred to the main thread. */
+    fun saveChunkData(world: String, x: Int, z: Int): Boolean {
+        if (!Bukkit.isPrimaryThread()) {
+            submit { saveChunkData(world, x, z) }
+            return false
+        }
+        val pos = resolveChunkPos(world, x, z) ?: return false
+        return saveChunkData(pos)
+    }
 
-    /**
-     * 卸载区块时：只有 dirty 才保存
-     */
-    fun unloadChunkData(chunk: Chunk) {
-        val pos = chunkPosOf(chunk)
-        val province = loadedChunk[pos]
-
-        if (province != null && province.dirty) {
-            saveChunkData(chunk.world.name, chunk.x, chunk.z)
+    private fun saveChunkData(pos: ChunkPos): Boolean {
+        val worldId = pos.worldId?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return false
+        val world = Bukkit.getWorld(worldId) ?: return false
+        if (world.name != pos.world || !world.isChunkLoaded(pos.x, pos.y)) return false
+        return saveChunkData(world.getChunkAt(pos.x, pos.y))
+    }
+    /** Synchronously persist dirty data into the loaded chunk's PDC. */
+    fun saveChunkData(chunk: Chunk): Boolean {
+        if (!Bukkit.isPrimaryThread()) {
+            warning("区块数据保存必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
+            return false
         }
 
-        devLog("[CHUNK] 区块 ${chunk.world.name} - ${chunk.x}, ${chunk.z} 已卸载")
-        loadedChunk.remove(pos)
+        val pos = chunkPosOf(chunk)
+        val province = loadedChunk[pos] ?: return true
+        if (!province.dirty) return true
+        if (!chunk.isLoaded) return false
+
+        return try {
+            chunk.persistentDataContainer.set(chunkDataKey, ChunkDataPDCType(), province.data)
+            // Only clear dirty after PDC serialization/write completed successfully.
+            province.dirty = false
+            dirtyChunkQueue.remove(pos)
+            chunkSaveFailures.remove(pos)
+            val recoveredSnapshot = recoveredChunks.remove(pos)
+            if (recoveredSnapshot != null && !persistRecoveryJournal()) {
+                recoveredChunks[pos] = jsonUtils.toJson(province.data, ChunkData::class.java)
+                province.dirty = true
+                dirtyChunkQueue.add(pos)
+                warning("区块 PDC 已保存，但恢复日志未能清理 ${pos.world}:${pos.x},${pos.y}")
+                return false
+            }
+            true
+        } catch (e: Exception) {
+            warning("保存区块失败 ${pos.world}:${pos.x},${pos.y} -> ${e.message}")
+            false
+        }
+    }
+
+    /** Save before unloading; retain dirty data in memory when the write fails. */
+    fun unloadChunkData(chunk: Chunk): Boolean {
+        if (!Bukkit.isPrimaryThread()) {
+            warning("卸载区块数据必须在服务器主线程执行")
+            return false
+        }
+
+        val pos = chunkPosOf(chunk)
+        val province = loadedChunk[pos]
+        if (province != null && province.dirty && !saveChunkData(chunk)) {
+            // The event cannot be cancelled on every supported Paper API. Journal before unload.
+            persistRecoveryJournal()
+            return false
+        }
+        synchronized(prepareLoadChunk) { prepareLoadChunk.remove(pos) }
+        chunkLoadFailures.remove(pos)
+        if (province != null && !loadedChunk.remove(pos, province)) return false
+        dirtyChunkQueue.remove(pos)
+        chunkSaveFailures.remove(pos)
+        devLog("[CHUNK] 区块 ${pos.world} - ${pos.x}, ${pos.y} 已卸载")
+        return true
     }
 
     fun getChunkData(chunk: Chunk): ChunkProvince? {
+        if (!Bukkit.isPrimaryThread()) {
+            warning("读取区块缓存必须在服务器主线程执行")
+            return null
+        }
         return loadedChunk[chunkPosOf(chunk)]
     }
 
-    fun clearChunkData(chunk: Chunk) {
+    fun clearChunkData(chunk: Chunk): Boolean {
+        if (!Bukkit.isPrimaryThread()) {
+            warning("清理区块数据必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
+            return false
+        }
         val pos = chunkPosOf(chunk)
-        devLog("[CHUNK] 区块 ${chunk.world.name} - ${chunk.x}, ${chunk.z} 开始清理")
+        devLog("[CHUNK] 区块 ${pos.world} - ${pos.x}, ${pos.y} 开始清理")
 
-        loadedChunk[pos] = ChunkProvince(chunk.world.name, chunk.x, chunk.z, ChunkData(), true)
-        saveChunkData(chunk.world.name, chunk.x, chunk.z)
+        val province = ChunkProvince(pos.world, pos.x, pos.y, ChunkData(), true)
+        loadedChunk[pos] = province
+        chunkSaveFailures.remove(pos)
+        dirtyChunkQueue.add(pos)
+        return saveChunkData(chunk)
     }
 
-    /**
-     * 重新设计：主线程采集区块方块，异步保存
-     */
-    fun logUnbreakChunkData(chunk: Chunk) {
+    /** Scan blocks on the main thread, then persist the snapshot to the chunk PDC on that thread. */
+    fun logUnbreakChunkData(chunk: Chunk): Boolean {
+        if (!Bukkit.isPrimaryThread()) {
+            warning("区块扫描必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
+            return false
+        }
         val pos = chunkPosOf(chunk)
 
-        // 先在主线程采集方块数据
         val data = ChunkData()
         for (x in 0..15) {
             for (y in -64..319) {
@@ -306,10 +472,12 @@ object DataManager {
             }
         }
 
-        devLog("[CHUNK] 区块 ${chunk.world.name} - ${chunk.x}, ${chunk.z} 更改提交，${data.unbreakableBlock.size} 个方块被记录。")
-        loadedChunk[pos] = ChunkProvince(chunk.world.name, chunk.x, chunk.z, data, true)
-        saveChunkData(chunk.world.name, chunk.x, chunk.z)
-
+        devLog("[CHUNK] 区块 ${pos.world} - ${pos.x}, ${pos.y} 更改提交，${data.unbreakableBlock.size} 个方块被记录。")
+        val province = ChunkProvince(pos.world, pos.x, pos.y, data, true)
+        loadedChunk[pos] = province
+        chunkSaveFailures.remove(pos)
+        dirtyChunkQueue.add(pos)
+        return saveChunkData(chunk)
     }
 
     fun getRawDataByUUID(uuid: String): String? {
@@ -578,23 +746,42 @@ object DataManager {
         ProfileManager.releaseAll(player.uniqueId.toString())
     }
 
-    /**
-     * 定时保存所有 dirty 区块
-     */
-    fun flushDirtyChunks() {
-        submitAsync {
-            val dirtyList = loadedChunk.entries
-                .filter { it.value.dirty }
-                .map { it.key }
+    /** Persist at most [maxChunks] dirty chunks; the queue is owned by the server thread. */
+    fun flushDirtyChunks(maxChunks: Int = 2): Int {
+        require(maxChunks > 0) { "maxChunks must be positive" }
+        if (!Bukkit.isPrimaryThread()) {
+            submit { flushDirtyChunks(maxChunks) }
+            return 0
+        }
 
-            if (dirtyList.isEmpty()) return@submitAsync
+        // Bound both successful writes and retry attempts. Taking the initial queue size also
+        // ensures a missing world/chunk cannot be rotated repeatedly in one shutdown flush.
+        val attempts = minOf(maxChunks, dirtyChunkQueue.size)
+        var processed = 0
+        repeat(attempts) {
+            val pos = dirtyChunkQueue.firstOrNull() ?: return@repeat
+            dirtyChunkQueue.remove(pos)
+            val province = loadedChunk[pos] ?: return@repeat
+            if (!province.dirty) return@repeat
 
-            devLog("开始批量保存 dirty 区块，共 ${dirtyList.size} 个")
-
-            dirtyList.forEach { pos ->
-                saveChunkData(pos.world, pos.x, pos.y)
+            processed++
+            val saved = try {
+                saveChunkData(pos)
+            } catch (e: Exception) {
+                warning("保存区块失败 ${pos.world}:${pos.x},${pos.y} -> ${e.message}")
+                false
+            }
+            if (!saved && loadedChunk[pos] === province && province.dirty) {
+                val failures = (chunkSaveFailures[pos] ?: 0) + 1
+                chunkSaveFailures[pos] = failures
+                if (failures < MAX_CHUNK_SAVE_FAILURES) {
+                    dirtyChunkQueue.add(pos)
+                } else {
+                    warning("Chunk ${pos.world}:${pos.x},${pos.y} save failed $failures times; automatic retries paused and dirty data retained in memory")
+                }
             }
         }
+        return processed
     }
 
     @SubscribeEvent
@@ -724,21 +911,19 @@ object DataManager {
                 warning("保存玩家数据失败 $uuid: ${e.message}")
             }
         }
-        // Save dirty chunks synchronously (submitAsync is unavailable after DISABLE)
-        for ((pos, province) in loadedChunk.entries) {
-            if (!province.dirty) continue
-            val chunkPos = ChunkPos(pos.world, pos.x, pos.y)
-            if (!savingChunks.add(chunkPos)) continue
-            try {
-                Bukkit.getWorld(pos.world)?.getChunkAt(pos.x, pos.y)?.let { chunk ->
-                    chunk.persistentDataContainer.set(NamespacedKey.fromString("choten:chunkdata")!!, ChunkDataPDCType(), province.data)
-                    province.dirty = false
-                }
-            } catch (e: Exception) {
-                warning("保存区块失败 ${pos.world}:${pos.x},${pos.y} -> ${e.message}")
-            } finally {
-                savingChunks.remove(chunkPos)
-            }
+        // Save dirty chunk PDC synchronously while already-loaded chunks remain accessible.
+        if (!Bukkit.isPrimaryThread()) {
+            warning("停服时区块保存未执行：生命周期回调不在服务器主线程")
+            return
+        }
+        // Reconcile any legacy/direct dirty-flag writes before the one-shot shutdown flush.
+        loadedChunk.forEach { (pos, province) -> if (province.dirty) dirtyChunkQueue.add(pos) }
+        val shutdownBatchSize = dirtyChunkQueue.size
+        val savedOrAttempted = flushDirtyChunks(shutdownBatchSize.coerceAtLeast(1))
+        val remainingDirty = loadedChunk.values.count { it.dirty }
+        if (remainingDirty > 0 || recoveredChunks.isNotEmpty()) {
+            val journaled = persistRecoveryJournal()
+            warning("停服时仍有 $remainingDirty 个脏区块未写入（本轮尝试 $savedOrAttempted 个）；恢复日志${if (journaled) "已保存" else "保存失败"}")
         }
     }
 }

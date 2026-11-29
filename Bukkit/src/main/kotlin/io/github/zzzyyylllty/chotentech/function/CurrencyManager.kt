@@ -18,6 +18,8 @@ object CurrencyManager {
     const val LTOKEN = "ltoken"
     const val PTOKEN = "ptoken"
 
+    fun hasData(player: Player): Boolean = playerDataMap.containsKey(player.uniqueId.toString())
+
     fun getBalance(player: Player, type: String): Long {
         val data = playerDataMap[player.uniqueId.toString()] ?: return 0L
         return when (type) {

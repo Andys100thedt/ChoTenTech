@@ -1,6 +1,5 @@
 package io.github.zzzyyylllty.chotentech.function.timer
 
-import io.github.zzzyyylllty.chotentech.ChoTenTech.loadedChunk
 import io.github.zzzyyylllty.chotentech.data.DataManager
 import io.github.zzzyyylllty.chotentech.data.profile.ProfileManager
 import io.github.zzzyyylllty.chotentech.util.devLog
@@ -8,7 +7,6 @@ import org.bukkit.Bukkit
 import taboolib.common.LifeCycle
 import taboolib.common.platform.Awake
 import taboolib.common.platform.function.submit
-import taboolib.common.platform.function.submitAsync
 import taboolib.common.platform.service.PlatformExecutor
 
 private var autosaveTask: PlatformExecutor.PlatformTask? = null
@@ -22,6 +20,9 @@ private const val PLAYER_AUTOSAVE_ROUND_MS = 5 * 60 * 1000L
 /** 每个 tick 最多保存的玩家数:把全量保存摊开到多个 tick,避免一次性保存造成主线程卡顿 */
 private const val PLAYERS_PER_TICK = 2
 
+/** Keep chunk PDC serialization/writes bounded on every server tick. */
+private const val CHUNKS_PER_TICK = 2
+
 /** 本轮剩余待保存玩家(每轮开始时对在线玩家做快照,全部保存完后进入间隔等待) */
 private var roundPlayers = mutableListOf<org.bukkit.entity.Player>()
 private var roundIndex = 0
@@ -30,12 +31,10 @@ private var nextRoundAt = 0L
 
 @Awake(LifeCycle.ACTIVE)
 fun autosave() {
-    autosaveTask = submitAsync (period = 5000) {
-        devLog("[CHUNK] === 自动保存 ===")
-        loadedChunk.forEach { (pos, province) ->
-            DataManager.saveChunkData(pos.world, pos.x, pos.y)
-        }
-        devLog("[CHUNK] === 自动保存完成 ===")
+    // PDC access and serialization stay on the server thread, with a strict per-tick budget.
+    autosaveTask = submit(period = 1) {
+        val attempted = DataManager.flushDirtyChunks(CHUNKS_PER_TICK)
+        if (attempted > 0) devLog("[CHUNK] 本 tick 尝试保存 $attempted 个脏区块")
     }
 
     // 主线程执行:saveAll 会读取背包/位置并写库,不在异步线程操作;
@@ -78,7 +77,5 @@ fun quitSave() {
     playerAutosaveTask = null
     roundPlayers.clear()
     roundActive = false
-    loadedChunk.forEach { (pos, province) ->
-        DataManager.saveChunkData(pos.world, pos.x, pos.y)
-    }
+    DataManager.flushDirtyChunks()
 }

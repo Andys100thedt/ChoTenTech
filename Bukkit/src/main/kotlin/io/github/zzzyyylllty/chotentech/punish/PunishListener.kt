@@ -3,9 +3,11 @@ package io.github.zzzyyylllty.chotentech.punish
 import io.github.zzzyyylllty.chotentech.player.sendComponent
 import net.kyori.adventure.text.Component
 import io.papermc.paper.event.player.AsyncChatEvent
+import org.bukkit.Bukkit
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerLoginEvent
 import taboolib.common.platform.event.SubscribeEvent
+import taboolib.common.platform.function.submit
 
 @SubscribeEvent
 fun onChatMuteCheck(event: AsyncChatEvent) {
@@ -15,12 +17,14 @@ fun onChatMuteCheck(event: AsyncChatEvent) {
         if (!muteEntry.isExpired) {
             event.isCancelled = true
             val remainingStr = if (muteEntry.isPermanent) "永久" else formatRemainingMs(muteEntry.remainingMs)
-            player.sendComponent("<#E08A98>你已被禁言！剩余时间: <#EFDF8F>$remainingStr")
-            if (muteEntry.reason.isNotBlank()) {
-                player.sendComponent("<#A9B4C3>理由: ${muteEntry.reason}")
+            val uuid = player.uniqueId
+            val reason = muteEntry.reason
+            submit {
+                Bukkit.getPlayer(uuid)?.takeIf { it.isOnline }?.let { onlinePlayer ->
+                    onlinePlayer.sendComponent("<#E08A98>你已被禁言！剩余时间: <#EFDF8F>$remainingStr")
+                    if (reason.isNotBlank()) onlinePlayer.sendComponent("<#A9B4C3>理由: $reason")
+                }
             }
-        } else {
-            PunishManager.deactivatePunishment(muteEntry.id)
         }
     }
 }
@@ -49,21 +53,6 @@ fun onLoginBanCheck(event: PlayerLoginEvent) {
         } else {
             PunishManager.deactivatePunishment(punishEntry.id)
         }
-    }
-}
-
-/** 离线时下达的 wipe 在玩家上线时补执行（备份为空说明执行时玩家不在线） */
-@SubscribeEvent
-fun onJoinExecuteOfflineWipe(event: PlayerJoinEvent) {
-    val player = event.player
-    val uuid = player.uniqueId.toString()
-    for (entry in PunishManager.getActiveByType(uuid, PunishType.WIPE)) {
-        val backup = PunishManager.getWipeBackup(entry.id) ?: continue
-        if (backup.dataJson != "{}") continue // 已执行过（有真实快照）或已还原
-        val scope = entry.meta["scope"] ?: "all"
-        PunishManager.clearWipedData(player, scope)
-        PunishManager.deactivatePunishment(entry.id)
-        player.sendComponent("<#E08A98>你的数据已被管理员清除！范围: $scope，理由: ${entry.reason}")
     }
 }
 

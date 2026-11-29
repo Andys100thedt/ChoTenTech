@@ -16,6 +16,16 @@ data class ChunkPos(
     val world: String,
     val x: Int,
     val y: Int,
+    /** Prevents stale snapshots from being applied to a different world reusing the same name. */
+    val worldId: String? = null,
+)
+
+data class ChunkRecoveryRecord(
+    val world: String,
+    val worldId: String,
+    val x: Int,
+    val z: Int,
+    val dataJson: String,
 )
 
 

@@ -206,8 +206,10 @@ configurations.named("testRuntimeClasspath") {
 
 tasks.test {
     useJUnitPlatform()
-    maxHeapSize = "1g"
-    minHeapSize = "512m"
+    // Keep test forks within constrained developer/CI environments.
+    maxParallelForks = 1
+    maxHeapSize = "768m"
+    minHeapSize = "256m"
 }
 
 java {

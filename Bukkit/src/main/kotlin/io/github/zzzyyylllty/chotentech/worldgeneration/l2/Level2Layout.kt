@@ -13,7 +13,7 @@ internal enum class Level2Region(val corridorRadius: Int, val ceiling: Int) {
 }
 
 internal enum class Level2Space {
-    SOLID, CORRIDOR, DOORWAY, ROOM, RAILWAY,
+    SOLID, CORRIDOR, DOORWAY, ROOM, RAILWAY, STAIRWELL,
 }
 
 internal enum class Level2RoomUse { EMPTY, STORAGE, WORKSHOP, OFFICE, UTILITY }
@@ -24,6 +24,14 @@ internal data class Level2Column(
     val ceiling: Int,
     val core: Boolean,
     val roomUse: Level2RoomUse? = null,
+    val stairwellStyle: Int? = null,
+)
+
+/** A deterministic vertical connection shared by all three generated floors. */
+internal data class Level2Stairwell(
+    val anchorX: Int,
+    val anchorZ: Int,
+    val style: Int,
 )
 
 /** All coordinates are world blocks. A chunk and its neighbours sample the same layout. */
@@ -47,6 +55,18 @@ internal class Level2Layout(private val seed: Long) {
         } else 0.0
         val ceiling = (mix(primary.ceiling, secondary.ceiling, blend) + roughness).roundToInt().coerceIn(4, 9)
 
+        stairwellAt(x, z)?.let { stairwell ->
+            return Level2Column(
+                Level2Space.STAIRWELL,
+                region,
+                9,
+                true,
+                stairwellStyle = stairwell.style,
+            )
+        }
+        stairwellEntryAt(x, z)?.let {
+            return Level2Column(Level2Space.CORRIDOR, region, ceiling, true)
+        }
         if (corridor(x, z, radius)) {
             return Level2Column(Level2Space.CORRIDOR, region, ceiling, corridor(x, z, 1))
         }
@@ -68,6 +88,82 @@ internal class Level2Layout(private val seed: Long) {
                 Level2Column(Level2Space.ROOM, region, ceiling + 2, false, room.use)
             else -> Level2Column(Level2Space.SOLID, region, ceiling, false)
         }
+    }
+
+    /**
+     * Returns the stairwell whose seven-by-seven footprint contains this column.
+     * The nearest junction is selected with rounded floor division so negative
+     * coordinates line up exactly with positive coordinates.
+     */
+    fun stairwellAt(x: Int, z: Int): Level2Stairwell? {
+        val cellX = floorDiv(x - JUNCTION + GRID_SIZE / 2, GRID_SIZE)
+        val cellZ = floorDiv(z - JUNCTION + GRID_SIZE / 2, GRID_SIZE)
+        val anchorX = cellX * GRID_SIZE + JUNCTION
+        val anchorZ = cellZ * GRID_SIZE + JUNCTION
+        if (abs(x - anchorX) > STAIRWELL_RADIUS || abs(z - anchorZ) > STAIRWELL_RADIUS) return null
+        return stairwellAnchor(cellX, cellZ, anchorX, anchorZ)
+    }
+
+    /** Returns a one-block-wide corridor entry on each side of a stairwell. */
+    fun stairwellEntryAt(x: Int, z: Int): Level2Stairwell? {
+        val cellX = floorDiv(x - JUNCTION + GRID_SIZE / 2, GRID_SIZE)
+        val cellZ = floorDiv(z - JUNCTION + GRID_SIZE / 2, GRID_SIZE)
+        val anchorX = cellX * GRID_SIZE + JUNCTION
+        val anchorZ = cellZ * GRID_SIZE + JUNCTION
+        val dx = x - anchorX
+        val dz = z - anchorZ
+        val stairwell = stairwellAnchor(cellX, cellZ, anchorX, anchorZ) ?: return null
+        if (STAIRWELL_ENTRIES.none { rotate(it, stairwell.style) == (dx to dz) }) return null
+        return stairwell
+    }
+
+    /** Returns the selected stairwell at a grid junction, if this cell gets one. */
+    fun stairwellAnchor(cellX: Int, cellZ: Int): Level2Stairwell? {
+        val anchorX = cellX * GRID_SIZE + JUNCTION
+        val anchorZ = cellZ * GRID_SIZE + JUNCTION
+        return stairwellAnchor(cellX, cellZ, anchorX, anchorZ)
+    }
+
+    private fun stairwellAnchor(cellX: Int, cellZ: Int, anchorX: Int, anchorZ: Int): Level2Stairwell? {
+        // Keep the central railway and its approaches completely clear.
+        if (minOf(abs(anchorX), abs(anchorZ)) <= railwayRadius(anchorX, anchorZ) + STAIRWELL_RADIUS + 2) {
+            return null
+        }
+        // Stairwells are uncommon enough to leave long, believable stretches of tunnel,
+        // but common enough that every large explored area has several connections.
+        if (unit(cellX, cellZ, 90) >= 0.22) return null
+
+        // The three entrances are deliberately spread across the junction. Select only
+        // a rotation whose three approach arms already exist, so an entrance never opens
+        // into a short corridor stub surrounded by solid blocks.
+        val validStyles = (0..2).filter { style -> hasStairwellRoutes(cellX, cellZ, style) }
+        if (validStyles.isEmpty()) return null
+        val style = validStyles[pick(cellX, cellZ, 91, validStyles.size)]
+        return Level2Stairwell(anchorX, anchorZ, style)
+    }
+
+    private fun hasStairwellRoutes(cellX: Int, cellZ: Int, style: Int): Boolean {
+        return STAIRWELL_ENTRIES.all { entry ->
+            val (dx, dz) = rotate(entry, style)
+            if (abs(dx) >= abs(dz)) {
+                if (dx < 0) edge(cellX - 1, cellZ, vertical = false)
+                else edge(cellX, cellZ, vertical = false)
+            } else {
+                if (dz < 0) edge(cellX, cellZ - 1, vertical = true)
+                else edge(cellX, cellZ, vertical = true)
+            }
+        }
+    }
+
+    private fun rotate(point: Pair<Int, Int>, turns: Int): Pair<Int, Int> {
+        var x = point.first
+        var z = point.second
+        repeat(turns and 3) {
+            val oldX = x
+            x = -z
+            z = oldX
+        }
+        return x to z
     }
 
     private fun railwayRadius(x: Int, z: Int): Int {
@@ -230,10 +326,12 @@ internal class Level2Layout(private val seed: Long) {
         val use: Level2RoomUse,
     )
 
-    private companion object {
+    internal companion object {
         const val GRID_SIZE = 6 * 16
         const val JUNCTION = 8
         const val MAX_RAILWAY_RADIUS = 12
         const val REGION_SIZE = 10 * 16
+        const val STAIRWELL_RADIUS = 3
+        private val STAIRWELL_ENTRIES = listOf(-4 to 0, 4 to -2, -1 to 4)
     }
 }

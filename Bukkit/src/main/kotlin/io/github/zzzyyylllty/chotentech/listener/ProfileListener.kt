@@ -82,6 +82,9 @@ object ProfileListener {
         ProfileManager.saveSharedData(uuid)
         ProfileManager.applyInventory(player)
         ProfileManager.teleportToProfileLocation(player)
+        submit(delay = 1) {
+            if (player.isOnline) io.github.zzzyyylllty.chotentech.punish.PunishManager.executePendingWipes(player)
+        }
     }
 
     @SubscribeEvent
@@ -155,6 +158,9 @@ object ProfileListener {
                                     ProfileManager.teleportToProfileLocation(player)
                                 }
                             }
+                            submit(delay = 1) {
+                                if (player.isOnline) io.github.zzzyyylllty.chotentech.punish.PunishManager.executePendingWipes(player)
+                            }
                             println("[ProfileListener] ${player.name} 传送后位置 -> ${player.location.world?.name} ${player.location.blockX},${player.location.blockY},${player.location.blockZ}")
                             // 陈旧位置包回拉防护:客户端在收到传送包前从隔离点发出的移动包,
                             // 会在释放后被服务器处理,把玩家从目标位置拉回隔离点。
@@ -181,6 +187,9 @@ object ProfileListener {
                 }
                 if (!released) {
                     releaseFromPending(player)
+                    submit(delay = 1) {
+                        if (player.isOnline) io.github.zzzyyylllty.chotentech.punish.PunishManager.executePendingWipes(player)
+                    }
                     println("[ProfileListener] ${player.name} 释放(异常兜底)")
                 }
                 return

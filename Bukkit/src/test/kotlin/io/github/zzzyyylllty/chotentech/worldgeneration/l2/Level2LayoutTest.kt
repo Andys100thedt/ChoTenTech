@@ -1,5 +1,6 @@
 package io.github.zzzyyylllty.chotentech.worldgeneration.l2
 
+import kotlin.math.abs
 import org.bukkit.block.data.Rail
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -92,4 +93,79 @@ class Level2LayoutTest {
         assertEquals(Rail.Shape.SOUTH_WEST, Level2Terrain.trackShape(-3, 3))
         assertEquals(Rail.Shape.SOUTH_EAST, Level2Terrain.trackShape(3, 3))
     }
+
+    @Test
+    fun `stairwells have connected entries and deterministic footprints`() {
+        for (seed in listOf(42L, -7607734702912L)) {
+            val layout = Level2Layout(seed)
+            val stairwells = buildList {
+                for (cellX in -12..12) for (cellZ in -12..12) {
+                    layout.stairwellAnchor(cellX, cellZ)?.let { add(it) }
+                }
+            }
+            assertTrue(stairwells.size >= 8, "Expected several stairwells for seed $seed")
+            for (stairwell in stairwells.take(12)) {
+                assertEquals(stairwell, layout.stairwellAt(stairwell.anchorX, stairwell.anchorZ))
+                assertTrue(layout.column(stairwell.anchorX, stairwell.anchorZ).space == Level2Space.STAIRWELL)
+                assertTrue(layout.column(stairwell.anchorX, stairwell.anchorZ).space != Level2Space.RAILWAY)
+                for (dx in -Level2Layout.STAIRWELL_RADIUS..Level2Layout.STAIRWELL_RADIUS) {
+                    for (dz in -Level2Layout.STAIRWELL_RADIUS..Level2Layout.STAIRWELL_RADIUS) {
+                        assertEquals(
+                            Level2Space.STAIRWELL,
+                            layout.column(stairwell.anchorX + dx, stairwell.anchorZ + dz).space,
+                            "Stairwell footprint changed at (${stairwell.anchorX + dx}, ${stairwell.anchorZ + dz})",
+                        )
+                    }
+                }
+                val entries = buildList {
+                    for (dx in -4..4) for (dz in -4..4) {
+                        if (layout.stairwellEntryAt(stairwell.anchorX + dx, stairwell.anchorZ + dz) != null) {
+                            add(dx to dz)
+                        }
+                    }
+                }
+                assertEquals(3, entries.size)
+                for ((dx, dz) in entries) {
+                    assertEquals(Level2Space.CORRIDOR, layout.column(stairwell.anchorX + dx, stairwell.anchorZ + dz).space)
+
+                    // Follow the dominant axis of the entrance until it reaches the
+                    // normal grid corridor. No solid block may interrupt the approach.
+                    val stepX = if (abs(dx) >= abs(dz)) {
+                        when {
+                            dx < 0 -> -1
+                            dx > 0 -> 1
+                            else -> 0
+                        }
+                    } else 0
+                    val stepZ = if (abs(dz) > abs(dx)) {
+                        when {
+                            dz < 0 -> -1
+                            dz > 0 -> 1
+                            else -> 0
+                        }
+                    } else 0
+                    var clearRun = 0
+                    for (distance in 1..12) {
+                        val space = layout.column(
+                            stairwell.anchorX + dx + stepX * distance,
+                            stairwell.anchorZ + dz + stepZ * distance,
+                        ).space
+                        if (space == Level2Space.SOLID) break
+                        clearRun++
+                    }
+                    assertEquals(12, clearRun, "Stairwell entry at ($dx, $dz) is not connected to a corridor")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `level two is generated as three vertical floors`() {
+        assertEquals(3, Level2Terrain.LEVEL_COUNT)
+        assertEquals(14, Level2Terrain.LEVEL_SPACING)
+        assertEquals(0, 0 * Level2Terrain.LEVEL_SPACING)
+        assertEquals(14, 1 * Level2Terrain.LEVEL_SPACING)
+        assertEquals(28, 2 * Level2Terrain.LEVEL_SPACING)
+    }
+
 }

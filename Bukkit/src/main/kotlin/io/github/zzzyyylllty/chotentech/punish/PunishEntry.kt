@@ -30,9 +30,19 @@ data class WipeBackupEntry(
     val backupTime: Long
 )
 
+const val WIPE_STATE_APPLYING = "applying"
+const val WIPE_STATE_APPLIED = "applied"
+const val WIPE_STATE_FAILED = "failed"
+const val WIPE_STATE_RESTORING = "restoring"
+const val WIPE_STATE_RESTORED = "restored"
+
 data class WipeSnapshot(
     val inventory: String? = null,
     val enderChest: String? = null,
-    val currencies: Map<String, Long> = emptyMap(),
-    val playerDataFields: Map<String, String> = emptyMap()
+    val currencies: Map<String, Double> = emptyMap(),
+    val playerDataFields: Map<String, String> = emptyMap(),
+    /** 1 = slot-preserving Base64(Paper ItemStack bytes) arrays; null/0 = legacy packed arrays. */
+    val itemEncodingVersion: Int? = null,
+    /** Persisted operation state prevents an interrupted wipe/restore from being blindly replayed. */
+    val wipeState: String? = null
 )

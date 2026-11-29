@@ -1,6 +1,7 @@
 # 货币配置。type:
 #   PLUGIN - 插件自带经济（PlayerData 字段，存数据库），id 对应 money/point/tape/ltoken/ptoken
-#   PAPI   - 其他插件占位符 + Kether 脚本扣除（papi + actions.remove）
+#   PAPI   - 其他插件占位符 + Kether 脚本扣除/还原（papi + actions.remove + actions.restore）
+#   PAPI 用于 /wipe 时必须同时配置 actions.restore；脚本需将余额幂等地设置为变量 amount。
 money:
   type: PLUGIN
   display-name: "MEG积分"

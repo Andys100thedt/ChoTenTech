@@ -16,17 +16,17 @@ import taboolib.common.platform.event.SubscribeEvent
 import taboolib.common.platform.function.submit
 import taboolib.common.platform.function.submitAsync
 
-//@SubscribeEvent
-//fun onChunkLoadEvent(event: ChunkLoadEvent) {
-//    val chunk = event.chunk
-//    DataManager.loadChunkDataQuery(chunk)
-//}
-//
-//@SubscribeEvent
-//fun onChunkUnloadEvent(event: ChunkUnloadEvent) {
-//    val chunk = event.chunk
-//    DataManager.unloadChunkData(chunk)
-//}
+/** Restore persisted chunk metadata as soon as Bukkit reports the chunk loaded. */
+@SubscribeEvent
+fun onChunkLoadEvent(event: ChunkLoadEvent) {
+    DataManager.loadChunkDataQuery(event.chunk)
+}
+
+/** Persist dirty PDC data before unload; failed writes remain dirty in the in-memory cache. */
+@SubscribeEvent(priority = EventPriority.HIGHEST)
+fun onChunkUnloadEvent(event: ChunkUnloadEvent) {
+    DataManager.unloadChunkData(event.chunk)
+}
 //
 //val mineableBlocks = "(ORE|WOOD|LOG)".toRegex()
 //val unplaceableBlocks = "(ORE|WOOD|LOG|BUCKET|WATER|LAVA|POWDER_SNOW)".toRegex()

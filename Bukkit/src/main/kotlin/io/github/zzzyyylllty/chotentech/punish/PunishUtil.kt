@@ -2,6 +2,8 @@ package io.github.zzzyyylllty.chotentech.punish
 
 import io.github.zzzyyylllty.chotentech.data.DataManager
 import org.bukkit.Bukkit
+import org.bukkit.command.CommandSender
+import io.github.zzzyyylllty.chotentech.player.sendComponent
 import org.bukkit.entity.Player
 import java.util.UUID
 
@@ -213,4 +215,11 @@ fun formatDurationMs(ms: Long): String {
 fun formatRemainingMs(ms: Long): String {
     if (ms < 0) return "永久"
     return formatDurationMs(ms)
+}
+
+
+fun resolveTargetOrNull(sender: CommandSender, input: String?): Pair<String, String>? {
+    val target = input?.takeIf { it.isNotBlank() }?.let(::resolvePlayer)
+    if (target == null) sender.sendComponent("<#E08A98>未找到玩家: ${input.orEmpty()}")
+    return target
 }

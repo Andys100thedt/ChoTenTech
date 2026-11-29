@@ -11,18 +11,23 @@ import org.bukkit.entity.Player
 import org.bukkit.event.player.PlayerCommandPreprocessEvent
 import org.bukkit.event.player.PlayerGameModeChangeEvent
 import org.bukkit.event.player.PlayerJoinEvent
+import java.util.UUID
 import taboolib.common.platform.event.SubscribeEvent
 import taboolib.common.platform.function.submit
 import taboolib.common.platform.function.submitAsync
 
 private val MULTI_SPACE = Regex("\\s+")
 
+/** Configuration failures reject protected actions but are never player-authored violations. */
+internal fun shouldIssueSecurityAuth(result: SecurityManager.CheckResult): Boolean =
+    !result.configurationError && !result.isRelaxed && result.safemode
+
 object SecurityListener {
 
-    /** president 授予的 OP 具有豁免权,可绕过 OP 合法性检查。白名单见 president-ops.yml,president 身份组本身也豁免 */
-    private fun isPresident(player: Player): Boolean {
-        if (SecurityManager.isPresidentOp(player.name)) return true
-        return SecurityManager.getPlayerGroup(player)?.name?.equals("president", ignoreCase = true) == true
+    /** president 授予的 OP 具有豁免权，可绕过 OP 合法性检查。 */
+    private fun isPresident(playerName: String): Boolean {
+        if (SecurityManager.isPresidentOp(playerName)) return true
+        return SecurityManager.getPlayerGroup(playerName)?.name?.equals("president", ignoreCase = true) == true
     }
 
     /** 归一化命令: 移除前导 /，合并连续空格为单个空格 */
@@ -31,51 +36,55 @@ object SecurityListener {
         return noSlash.replace(MULTI_SPACE, " ").trim()
     }
 
-    /**
-     * 处理安全检查匹配后的动作:
-     * 1. 事件已在调用方被取消
-     * 2. 若非宽松检查且 safemode=true → AUTH 永久惩罚 + 踢出
-     * 3. 若宽松 → 仅提示拦截
-     * 4. 若非宽松但 safemode=false → 仅提示拦截
-     */
+    /** Called from player events on the server thread; async work receives only immutable identifiers. */
     private fun handleViolation(player: Player, result: SecurityManager.CheckResult) {
+        val playerId = player.uniqueId
+        val playerName = player.name
         val prefix = if (result.isRelaxed) "[宽松]" else "[严格]"
-        devLog("SecurityListener: ${prefix} ${player.name} triggered check '${result.checkName}' (${result.matchContent})")
+        devLog("SecurityListener: $prefix $playerName triggered check '${result.checkName}' (${result.matchContent})")
 
-        if (!result.isRelaxed && result.safemode) {
-            // AUTH 永久惩罚
-            submitAsync {
-                try {
-                    val entry = PunishEntry(
-                        targetUuid = player.uniqueId.toString(),
-                        targetName = player.name,
+        if (result.configurationError) {
+            player.sendComponent("<#E08A98>安全规则暂不可用，该操作已被拦截；请联系管理员。</#E08A98>")
+            return
+        }
+
+        if (shouldIssueSecurityAuth(result)) {
+            issueAuthAndKick(
+                playerId,
+                playerName,
+                reason = "尝试对服务器进行危险操作，您需要身份验证才能解除。",
+                kickMessage = "§c你已被要求身份验证！\n§e理由: 尝试对服务器进行危险操作\n§6请主动联系管理员解除验证"
+            )
+        } else {
+            player.sendComponent("<#E08A98>该操作已被安全系统拦截。</#E08A98>")
+            if (!result.isRelaxed) {
+                player.sendComponent("<#A9B4C3>（检查组: ${result.checkName}）</#A9B4C3>")
+            }
+        }
+    }
+
+    /** Only immutable player data crosses into this async DB operation. */
+    private fun issueAuthAndKick(playerId: UUID, playerName: String, reason: String, kickMessage: String) {
+        submitAsync {
+            try {
+                PunishManager.issue(
+                    PunishEntry(
+                        targetUuid = playerId.toString(),
+                        targetName = playerName,
                         operatorUuid = null,
                         operatorName = "SYSTEM",
                         type = PunishType.AUTH,
-                        reason = "尝试对服务器进行危险操作，您需要身份验证才能解除。",
+                        reason = reason,
                         durationMs = -1L,
                         issueTime = System.currentTimeMillis(),
                         expiryTime = -1L
                     )
-                    PunishManager.issue(entry)
-
-                    // 在主线程踢出玩家
-                    submit {
-                        if (player.isOnline) {
-                            player.kick(Component.text(
-                                "§c你已被要求身份验证！\n§e理由: 尝试对服务器进行危险操作\n§6请主动联系管理员解除验证"
-                            ))
-                        }
-                    }
-                } catch (e: Exception) {
-                    devLog("SecurityListener: failed to issue AUTH punish for ${player.name}: ${e.message}")
+                )
+                submit {
+                    Bukkit.getPlayer(playerId)?.takeIf { it.isOnline }?.kick(Component.text(kickMessage))
                 }
-            }
-        } else {
-            // 宽松检查或 safemode=false: 仅提示
-            player.sendComponent("<#E08A98>该操作已被安全系统拦截。</#E08A98>")
-            if (!result.isRelaxed) {
-                player.sendComponent("<#A9B4C3>（检查组: ${result.checkName}）</#A9B4C3>")
+            } catch (e: Exception) {
+                devLog("SecurityListener: failed to issue AUTH punish for $playerName: ${e.message}")
             }
         }
     }
@@ -91,7 +100,6 @@ object SecurityListener {
             event.message = normalizedWithSlash
         }
 
-        // 安全检查
         val result = SecurityManager.checkCommand(player, normalized)
         if (result != null && result.matched) {
             event.isCancelled = true
@@ -102,143 +110,100 @@ object SecurityListener {
         // OP 变更检测: /op、/deop 命令
         val firstPart = normalized.split(" ").first().lowercase()
         if (firstPart == "op" || firstPart == "deop") {
-            // president 白名单/身份组内的玩家允许正常执行 /op /deop
-            if (isPresident(player)) {
+            if (isPresident(player.name)) {
                 devLog("SecurityListener: ${player.name} (president) used /$firstPart, exempted from OP check")
-                player.sendComponent("<#8FD4A6>您的 OP 已获 president 授权,该操作已放行。</#8FD4A6>")
+                player.sendComponent("<#8FD4A6>您的 OP 已获 president 授权，该操作已放行。</#8FD4A6>")
                 return
             }
             event.isCancelled = true
-            // Revoke OP regardless of group
-            if (player.isOp()) {
-                player.setOp(false)
-            }
-            val group = SecurityManager.getPlayerGroup(player)
+            if (player.isOp) player.isOp = false
+            val group = SecurityManager.getPlayerGroup(player.name)
             if (group != null) {
-                // 有身份组 → 仅报告和撤销，不处罚
                 devLog("SecurityListener: ${player.name} (group: ${group.name}) tried to use /$firstPart, OP revoked")
                 player.sendComponent("<#E08A98>该操作已被安全系统拦截。</#E08A98>")
             } else {
-                // 无身份组 (default) → AUTH 封禁
-                handleViolation(player, SecurityManager.CheckResult(
-                    matched = true,
-                    checkName = "opcheck",
-                    matchContent = "op",
-                    isRelaxed = false,
-                    safemode = true
-                ))
+                handleViolation(
+                    player,
+                    SecurityManager.CheckResult(
+                        matched = true,
+                        checkName = "opcheck",
+                        matchContent = "op",
+                        isRelaxed = false,
+                        safemode = true
+                    )
+                )
             }
-            return
         }
     }
 
     @SubscribeEvent
     fun onGameModeChange(event: PlayerGameModeChangeEvent) {
-        val player = event.player
-        val result = SecurityManager.checkGameMode(player, event.newGameMode)
+        val result = SecurityManager.checkGameMode(event.player, event.newGameMode)
         if (result != null && result.matched) {
             event.isCancelled = true
-            handleViolation(player, result)
+            handleViolation(event.player, result)
         }
     }
 
-    /**
-     * 清除玩家缓存（权限变更时外部调用）
-     */
+    /** 清除玩家缓存（权限变更时外部调用） */
     fun clearPlayerCache(player: Player) {
         SecurityManager.invalidatePlayerCache(player.name)
     }
 
     private var periodicOpTask: taboolib.common.platform.service.PlatformExecutor.PlatformTask? = null
 
-    /** Start periodic OP check (10s interval, async thread). Called from onEnable. */
+    /** Periodic OP checks run on the server thread so Bukkit state is never read asynchronously. */
     fun startPeriodicOpCheck() {
         stopPeriodicOpCheck()
-        periodicOpTask = submitAsync(period = 200L) { checkUnauthorizedOps() }
+        periodicOpTask = submit(period = 200L) { checkUnauthorizedOps() }
     }
 
-    /** Stop periodic OP check. Called from onDisable. */
     fun stopPeriodicOpCheck() {
         periodicOpTask?.cancel()
         periodicOpTask = null
     }
 
-    /**
-     * 在异步线程检查所有在线玩家的未授权 OP 状态。
-     * 检查本身(isOp/getPlayerGroup)与 AUTH 处罚写入均为纯内存/DB 操作,可异步执行;
-     * 仅撤销 OP 与踢出必须回主线程。
-     */
+    /** Must run on the server thread. */
     private fun checkUnauthorizedOps() {
+        if (!SecurityManager.areRulesLoaded()) return
+
         for (player in Bukkit.getOnlinePlayers()) {
-            if (!player.isOp()) continue
-            if (isPresident(player)) continue // president 白名单/身份组的 OP 不受检查
-            if (SecurityManager.getPlayerGroup(player) != null) continue
-            // Unauthorized OP — revoke and issue AUTH
-            submit { if (player.isOnline) player.setOp(false) } // setOp 触发 OP 变更事件,必须主线程
-            devLog("SecurityListener: ${player.name} had unauthorized OP (periodic check), OP revoked + AUTH issued")
-            try {
-                val entry = PunishEntry(
-                    targetUuid = player.uniqueId.toString(),
-                    targetName = player.name,
-                    operatorUuid = null,
-                    operatorName = "SYSTEM",
-                    type = PunishType.AUTH,
-                    reason = "未授权OP权限已被撤销，您需要身份验证才能解除。",
-                    durationMs = -1L,
-                    issueTime = System.currentTimeMillis(),
-                    expiryTime = -1L
-                )
-                PunishManager.issue(entry)
-                submit {
-                    if (player.isOnline) {
-                        player.kick(Component.text(
-                            "§c你已被要求身份验证！\n§e理由: 未授权OP权限\n§6请主动联系管理员解除验证"
-                        ))
-                    }
-                }
-            } catch (e: Exception) {
-                devLog("SecurityListener: periodic OP check failed for ${player.name}: ${e.message}")
-            }
+            val playerId = player.uniqueId
+            val playerName = player.name
+            if (!player.isOp) continue
+            if (isPresident(playerName)) continue
+            if (SecurityManager.getPlayerGroup(playerName) != null) continue
+
+            player.isOp = false
+            devLog("SecurityListener: $playerName had unauthorized OP (periodic check), OP revoked + AUTH issued")
+            issueAuthAndKick(
+                playerId,
+                playerName,
+                reason = "未授权OP权限已被撤销，您需要身份验证才能解除。",
+                kickMessage = "§c你已被要求身份验证！\n§e理由: 未授权OP权限\n§6请主动联系管理员解除验证"
+            )
         }
     }
 
     @SubscribeEvent
     fun onPlayerJoin(event: PlayerJoinEvent) {
+        // Until the first valid ruleset is loaded, don't infer that an OP has no authorized group.
+        if (!SecurityManager.areRulesLoaded()) return
+
         val player = event.player
-        if (!player.isOp()) return
-        if (isPresident(player)) return // president 白名单/身份组的 OP 不受检查
-
-        // Has OP but no security group → unauthorized, revoke + punish
-        if (SecurityManager.getPlayerGroup(player) == null) {
-            player.setOp(false)
-            devLog("SecurityListener: ${player.name} joined with OP but no security group, OP revoked + AUTH issued")
-
-            submitAsync {
-                try {
-                    val entry = PunishEntry(
-                        targetUuid = player.uniqueId.toString(),
-                        targetName = player.name,
-                        operatorUuid = null,
-                        operatorName = "SYSTEM",
-                        type = PunishType.AUTH,
-                        reason = "未授权OP权限已被撤销，您需要身份验证才能解除。",
-                        durationMs = -1L,
-                        issueTime = System.currentTimeMillis(),
-                        expiryTime = -1L
-                    )
-                    PunishManager.issue(entry)
-
-                    submit {
-                        if (player.isOnline) {
-                            player.kick(Component.text(
-                                "§c你已被要求身份验证！\n§e理由: 未授权OP权限\n§6请主动联系管理员解除验证"
-                            ))
-                        }
-                    }
-                } catch (e: Exception) {
-                    devLog("SecurityListener: failed to issue AUTH for ${player.name}: ${e.message}")
-                }
-            }
+        if (!player.isOp) return
+        val playerName = player.name
+        if (isPresident(playerName)) return
+        if (SecurityManager.getPlayerGroup(playerName) == null) {
+            val playerId = player.uniqueId
+            player.isOp = false
+            devLog("SecurityListener: $playerName joined with OP but no security group, OP revoked + AUTH issued")
+            issueAuthAndKick(
+                playerId,
+                playerName,
+                reason = "未授权OP权限已被撤销，您需要身份验证才能解除。",
+                kickMessage = "§c你已被要求身份验证！\n§e理由: 未授权OP权限\n§6请主动联系管理员解除验证"
+            )
         }
     }
 }
