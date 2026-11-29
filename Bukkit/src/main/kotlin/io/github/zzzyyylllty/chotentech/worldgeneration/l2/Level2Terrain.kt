@@ -300,7 +300,14 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
         }
     }
 
-    private fun stairLandingIndices(segment: Int): Set<Int> = if (segment == 0) setOf(4, 9) else setOf(1, 5, 10)
+    private fun stairLandingIndices(segment: Int): Set<Int> = when (segment) {
+        // The first flight ends on the middle floor. A full landing here
+        // removes the diagonal step-to-step edge before the next flight.
+        0 -> setOf(4, 9, FIRST_FLIGHT.lastIndex)
+        // Keep every turn and the top exit on a flat, full-block platform.
+        // Index zero remains a stair so the middle landing rises smoothly.
+        else -> setOf(1, 5, 10, SECOND_FLIGHT.lastIndex)
+    }
 
     private fun stairLanding(segment: Int): Material = when (segment) {
         0 -> Material.STONE_BRICKS

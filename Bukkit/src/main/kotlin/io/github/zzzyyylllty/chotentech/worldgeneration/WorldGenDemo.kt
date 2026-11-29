@@ -70,13 +70,14 @@ object WorldGenDemo {
         val worldMinY = world.minHeight
         val worldMaxY = world.maxHeight
         var count = 0
+        val demoMaxY = if (normalizedType == "terrain") 46 else 16
 
         for (chunkOffsetX in 0 until layout.widthChunks) {
             for (chunkOffsetZ in 0 until layout.lengthChunks) {
                 val chunkX = originChunkX + chunkOffsetX
                 val chunkZ = originChunkZ + chunkOffsetZ
                 val generator = createGenerator(normalizedType, chunkX, chunkZ, worldSeed)
-                val buffer = DemoChunkData()
+                val buffer = DemoChunkData(maxY = demoMaxY)
                 generator.generate(buffer)
 
                 for (x in 0..15) {
@@ -130,11 +131,8 @@ object WorldGenDemo {
      * DemoChunkData - 独立于真实区块的 ChunkData 缓冲实现。
      * Paper 的 ChunkData 仍要求实现旧版 MaterialData 重载，因此仅在本文件集中抑制弃用警告。
      */
-    class DemoChunkData : ChunkGenerator.ChunkData {
+    class DemoChunkData(val minY: Int = -16, val maxY: Int = 16) : ChunkGenerator.ChunkData {
         private val blocks = HashMap<Triple<Int, Int, Int>, BlockData>()
-
-        val minY: Int = -16
-        val maxY: Int = 16
 
         override fun getMinHeight(): Int = minY
 

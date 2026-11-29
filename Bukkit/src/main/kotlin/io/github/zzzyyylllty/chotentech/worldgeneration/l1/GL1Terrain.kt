@@ -4,6 +4,8 @@ import io.github.zzzyyylllty.chotentech.worldgeneration.ChunkGen
 import io.github.zzzyyylllty.chotentech.worldgeneration.fillLayer
 import io.github.zzzyyylllty.chotentech.worldgeneration.fillWorldFloor
 import io.github.zzzyyylllty.chotentech.worldgeneration.fillWorldRoof
+import io.github.zzzyyylllty.chotentech.worldgeneration.l1.corridors.AquilaFloorPalette
+import io.github.zzzyyylllty.chotentech.worldgeneration.l1.corridors.AquilaParkingGarage
 import io.github.zzzyyylllty.chotentech.worldgeneration.l1.corridors.GL1PlainAquila
 import io.github.zzzyyylllty.chotentech.worldgeneration.l1.corridors.GL1PlainCorridor
 import io.github.zzzyyylllty.chotentech.worldgeneration.l1.corridors.GL1PlainFabled
@@ -39,19 +41,38 @@ class GL1Terrain(
         // 1. 判定本区块属于哪种区域
         val region = RegionLayout.typeAt(worldSeed, chunkX, chunkZ)
 
-        // 2. 交给该区域对应的生成器（分阶段保护：异常会带完整堆栈进日志）。
-        //    区域交界的门洞由生成器在砌自己那道交界墙时按 RegionGateway 的方案留出来，
-        //    不再由外部二次开挖（避免多挖、两层门、合页方向错）。
-        guard(region, "region-generator") { createGenerator(region).generate(chunkData) }
+        // 2. 生成地面层。Aquila 在 Level 1 内扩展为三层，其余区域保持原高度。
+        //    外部区域边界的上层门洞会在 Aquila 生成器中封闭，避免门块与邻区屋顶重叠。
+        val baseAquila = if (region == RegionType.AQYILA) {
+            createGenerator(region) as GL1PlainAquila
+        } else null
+        guard(region, "region-generator") { (baseAquila ?: createGenerator(region)).generate(chunkData) }
 
-        // 3. 调试：回读 ChunkData 自身内容，判断「生成器写没写」与「写入落没落地」。
-        //    回读剖面异常时会用内存缓冲重跑同一生成器做 A/B 对比，把断点定位到具体环节。
-        L1GenDebug.report(chunkX, chunkZ, region, chunkData) { buffer ->
-            createGenerator(region).generate(buffer)
+        if (baseAquila != null) {
+            for (level in 1 until AquilaParkingGarage.LEVEL_COUNT) {
+                generateAquilaUpperFloor(chunkData, level, guarded = true)
+            }
+            runAquilaStep("multi-floor-roof", guarded = true) { fillAquilaRoof(chunkData) }
+            runAquilaStep("parking-stairwell", guarded = true) {
+                AquilaParkingGarage.applyChunk(chunkData, chunkX, chunkZ, worldSeed, baseAquila.stairwellPlan)
+            }
         }
 
-        // 4. 封顶兜底（定位问题期间先只报告不填充，避免掩盖「生成器少写了内容」）
-        if (SEAL_FILL) guard(region, "seal") { sealChunk(chunkData) }
+        // 3. 调试：回读 ChunkData 自身内容，异常时用完整的三层生成流程做 A/B 对比。
+        L1GenDebug.report(chunkX, chunkZ, region, chunkData) { buffer ->
+            createGenerator(region).generate(buffer)
+            if (region == RegionType.AQYILA) {
+                for (level in 1 until AquilaParkingGarage.LEVEL_COUNT) {
+                    generateAquilaUpperFloor(buffer, level, guarded = false)
+                }
+                fillAquilaRoof(buffer)
+                val stairPlan = (createGenerator(region) as GL1PlainAquila).stairwellPlan
+                AquilaParkingGarage.applyChunk(buffer, chunkX, chunkZ, worldSeed, stairPlan)
+            }
+        }
+
+        // 4. 封顶兜底（定位期间关闭；Aquila 多层的间隔与楼梯井已由上方流程显式构建）。
+        if (SEAL_FILL && region != RegionType.AQYILA) guard(region, "seal") { sealChunk(chunkData) }
     }
 
     /**
@@ -125,16 +146,58 @@ class GL1Terrain(
      * - `UNBREAKABLE` 索引到 `GL1PlainUnbreakable`（同上，但额外掺 30% 基岩）
      * - `GARDEN` 索引到 `GL1PlainGarden`（丛林花园）
      */
-    private fun createGenerator(region: RegionType): ChunkGen = when (region) {
+    private fun createGenerator(region: RegionType, floorVariant: Int = 0): ChunkGen = when (region) {
         RegionType.UNBREAKABLE -> GL1PlainUnbreakable(chunkX, chunkZ, worldSeed)
         RegionType.WALLS -> GL1PlainWalls(chunkX, chunkZ, worldSeed)
         RegionType.CORRIDORS -> GL1PlainCorridor(chunkX, chunkZ, worldSeed)
-        RegionType.AQYILA -> GL1PlainAquila(chunkX, chunkZ, worldSeed)
+        RegionType.AQYILA -> GL1PlainAquila(chunkX, chunkZ, worldSeed, floorVariant)
         RegionType.GILD -> GL1PlainGild(chunkX, chunkZ, worldSeed)
         RegionType.GOTHIC -> GL1PlainGothic(chunkX, chunkZ, worldSeed)
         RegionType.OUROBOROS -> GL1PlainOuroboros(chunkX, chunkZ, worldSeed)
         RegionType.GARDEN -> GL1PlainGarden(chunkX, chunkZ, worldSeed)
         RegionType.FABLED -> GL1PlainFabled(chunkX, chunkZ, worldSeed)
+    }
+
+    private fun generateAquilaUpperFloor(data: ChunkData, level: Int, guarded: Boolean) {
+        val floorY = level * AquilaParkingGarage.LEVEL_SPACING
+        runAquilaStep("floor-$level-clear", guarded) {
+            // The previous single-floor roof sits at y16..20. Reopen exactly this
+            // storey's 9-block room envelope before the offset generator rebuilds it.
+            data.setRegion(0, floorY + 1, 0, 16, floorY + 10, 16, Material.AIR)
+        }
+        runAquilaStep("floor-$level-generator", guarded) {
+            val view = AquilaFloorChunkData(data, floorY)
+            createGenerator(RegionType.AQYILA, level).generate(view)
+        }
+        runAquilaStep("floor-$level-palette", guarded) {
+            for (x in 0..15) for (z in 0..15) {
+                val worldX = chunkX * 16 + x
+                val worldZ = chunkZ * 16 + z
+                data.setBlock(x, floorY, z, AquilaFloorPalette.material(worldSeed, worldX, worldZ, level))
+            }
+        }
+        runAquilaStep("floor-$level-interstorey-cap", guarded) {
+            for (y in floorY + 10 until floorY + AquilaParkingGarage.LEVEL_SPACING) {
+                data.fillLayer(y, Material.POLISHED_TUFF)
+            }
+        }
+    }
+
+    private fun fillAquilaRoof(data: ChunkData) {
+        for (y in AquilaParkingGarage.TOP_ROOF_DECOR_Y until AquilaParkingGarage.TOP_ROOF_BEDROCK_Y) {
+            val material = when (y - AquilaParkingGarage.TOP_ROOF_DECOR_Y) {
+                0 -> Material.DEEPSLATE
+                1 -> Material.DEEPSLATE_BRICKS
+                2 -> Material.OBSIDIAN
+                else -> Material.REINFORCED_DEEPSLATE
+            }
+            data.fillLayer(y, material)
+        }
+        data.fillLayer(AquilaParkingGarage.TOP_ROOF_BEDROCK_Y, Material.BEDROCK)
+    }
+
+    private fun runAquilaStep(step: String, guarded: Boolean, block: () -> Unit) {
+        if (guarded) guard(RegionType.AQYILA, step, block) else block()
     }
 
     companion object {

@@ -25,8 +25,13 @@ import java.util.Random
 class GL1PlainAquila(
     private val chunkX: Int = 0,
     private val chunkZ: Int = 0,
-    private val worldSeed: Long = 0
+    private val worldSeed: Long = 0,
+    private val floorVariant: Int = 0,
 ) : ChunkGen {
+
+    /** Floor-specific seed changes Aquila's room/sub-room layout without changing the L1 region map. */
+    private val layoutSeed = if (floorVariant == 0) worldSeed else
+        worldSeed xor (AQUILA_FLOOR_SALT * floorVariant.toLong())
 
     private val regionSizes = listOf(
         Pair(2, 2),
@@ -58,6 +63,16 @@ class GL1PlainAquila(
         Material.WARPED_FENCE
     )
 
+    /** A garage stairwell is anchored once per base-floor subregion and then shared across chunks. */
+    internal val stairwellPlan: AquilaStairwellPlan? by lazy {
+        val region = getRegionInfo()
+        val sub = SubRegionLayout.of(
+            chunkX, chunkZ, layoutSeed,
+            region.x, region.z, region.w, region.h, regionSizes
+        ) ?: return@lazy null
+        AquilaStairwellLayout.forSubregion(sub, worldSeed)
+    }
+
     override fun generate(chunkData: ChunkData) {
         generateFoundation(chunkData)
         generateFloor(chunkData)
@@ -68,7 +83,7 @@ class GL1PlainAquila(
         val rb = RegionBoundary.of(chunkX, chunkZ, worldSeed)
         // 子区域边界也要砌内墙（放大的容器内部会被切成几个小区域）
         val sub = SubRegionLayout.of(
-            chunkX, chunkZ, worldSeed,
+            chunkX, chunkZ, layoutSeed,
             region.x, region.z, region.w, region.h, regionSizes
         )
         val isLeft = chunkX == region.x || RegionBoundary.has(rb, RegionBoundary.WEST) ||
@@ -87,7 +102,7 @@ class GL1PlainAquila(
         generateRooms(chunkData)
         generateFurnitureInRooms(chunkData)
 
-        val rand = Random(worldSeed * 31L + chunkX * 1337L + chunkZ * 7331L)
+        val rand = Random(layoutSeed * 31L + chunkX * 1337L + chunkZ * 7331L)
         generateExtraContent(chunkData, rand)
 
         generateDecorationPiles(chunkData)
@@ -166,7 +181,7 @@ class GL1PlainAquila(
         val mega = 24
         val megaX = Math.floorDiv(chunkX, mega)
         val megaZ = Math.floorDiv(chunkZ, mega)
-        val h = hashRandom(megaX, 0, megaZ, SALT_REGION)
+        val h = hashWithSeed(worldSeed, megaX, 0, megaZ, SALT_REGION)
         val idx = ((h % regionSizes.size) + regionSizes.size) % regionSizes.size
         val (w0, hh0) = regionSizes[idx]
         val w = w0 * 2
@@ -185,7 +200,7 @@ class GL1PlainAquila(
         val mega = 24
         val megaX = Math.floorDiv(cx, mega)
         val megaZ = Math.floorDiv(cz, mega)
-        val h = hashRandom(megaX, 0, megaZ, SALT_REGION)
+        val h = hashWithSeed(worldSeed, megaX, 0, megaZ, SALT_REGION)
         val idx = ((h % regionSizes.size) + regionSizes.size) % regionSizes.size
         val (w0, hh0) = regionSizes[idx]
         val w = w0 * 2
@@ -222,16 +237,22 @@ class GL1PlainAquila(
         // 子区域边界（容器内部切出来的小区域）之间也要能走通，否则放大后的地形会变成一堆密封盒子
         val region = getRegionInfo()
         val sub = SubRegionLayout.of(
-            chunkX, chunkZ, worldSeed, region.x, region.z, region.w, region.h, regionSizes
+            chunkX, chunkZ, layoutSeed, region.x, region.z, region.w, region.h, regionSizes
         )
-        val planN = RegionGateway.planFor(chunkX, chunkZ, worldSeed, RegionBoundary.NORTH)
-            ?: RegionGateway.planForSubRegion(chunkX, chunkZ, worldSeed, RegionBoundary.NORTH, sub)
-        val planS = RegionGateway.planFor(chunkX, chunkZ, worldSeed, RegionBoundary.SOUTH)
-            ?: RegionGateway.planForSubRegion(chunkX, chunkZ, worldSeed, RegionBoundary.SOUTH, sub)
-        val planW = RegionGateway.planFor(chunkX, chunkZ, worldSeed, RegionBoundary.WEST)
-            ?: RegionGateway.planForSubRegion(chunkX, chunkZ, worldSeed, RegionBoundary.WEST, sub)
-        val planE = RegionGateway.planFor(chunkX, chunkZ, worldSeed, RegionBoundary.EAST)
-            ?: RegionGateway.planForSubRegion(chunkX, chunkZ, worldSeed, RegionBoundary.EAST, sub)
+        // Upper Aquila floors stop at the Aquila boundary. The neighbouring theme has
+        // only the original single-height roof, so carrying a two-block gateway there
+        // would leave its top half embedded in that roof.
+        fun gateway(side: Int): RegionGateway.Plan? {
+            if (floorVariant > 0 && RegionBoundary.has(RegionBoundary.of(chunkX, chunkZ, worldSeed), side)) {
+                return null
+            }
+            return RegionGateway.planFor(chunkX, chunkZ, worldSeed, side)
+                ?: RegionGateway.planForSubRegion(chunkX, chunkZ, layoutSeed, side, sub)
+        }
+        val planN = gateway(RegionBoundary.NORTH)
+        val planS = gateway(RegionBoundary.SOUTH)
+        val planW = gateway(RegionBoundary.WEST)
+        val planE = gateway(RegionBoundary.EAST)
 
         fun placeWall(x: Int, z: Int, plan: RegionGateway.Plan?, i: Int) {
             if (!RegionGateway.opensAt(plan, i, 1)) chunkData.setBlock(x, 1, z, Material.QUARTZ_PILLAR)
@@ -250,7 +271,7 @@ class GL1PlainAquila(
         RegionGateway.placeDoors(chunkData, planW)
         RegionGateway.placeDoors(chunkData, planE)
 
-        val rand = Random(worldSeed * 17L + chunkX * 8675309L + chunkZ * 3141592L)
+        val rand = Random(layoutSeed * 17L + chunkX * 8675309L + chunkZ * 3141592L)
 
         if (rand.nextInt(100) < 20) {
             generateProtrusion(chunkData, isLeft, isRight, isTop, isBottom, rand)
@@ -456,7 +477,7 @@ class GL1PlainAquila(
         val rMaxZ = (region.z + region.h) * 16 - 1
 
         val roomRand = Random(
-            hashRandom(region.x, 0, region.z, SALT_ROOM).toLong() xor (worldSeed * 131L)
+            hashRandom(region.x, 0, region.z, SALT_ROOM).toLong() xor (layoutSeed * 131L)
         )
 
         if (roomRand.nextInt(100) >= 80) return
@@ -581,7 +602,7 @@ class GL1PlainAquila(
         val rMaxZ = (region.z + region.h) * 16 - 1
 
         val roomRand = Random(
-            hashRandom(region.x, 0, region.z, SALT_ROOM).toLong() xor (worldSeed * 131L)
+            hashRandom(region.x, 0, region.z, SALT_ROOM).toLong() xor (layoutSeed * 131L)
         )
         if (roomRand.nextInt(100) >= 80) return false
 
@@ -1284,8 +1305,11 @@ class GL1PlainAquila(
 
     // ==================== 工具 ====================
 
-    private fun hashRandom(x: Int, y: Int, z: Int, salt: Long): Int {
-        var h = worldSeed xor salt
+    private fun hashRandom(x: Int, y: Int, z: Int, salt: Long): Int =
+        hashWithSeed(layoutSeed, x, y, z, salt)
+
+    private fun hashWithSeed(seed: Long, x: Int, y: Int, z: Int, salt: Long): Int {
+        var h = seed xor salt
         h = h * 6364136223846793005L + x
         h = h * 6364136223846793005L + y
         h = h * 6364136223846793005L + z
@@ -1298,6 +1322,7 @@ class GL1PlainAquila(
     private data class RegionInfo(val x: Int, val z: Int, val w: Int, val h: Int)
 
     companion object {
+        const val AQUILA_FLOOR_SALT = 0x4F1BBCDCBFA54001L
         private const val SALT_FLOOR = 501L
         private const val SALT_STONE_MIX = 502L
         private const val SALT_DEEPSLATE = 503L
