@@ -108,5 +108,6 @@ gunaddon_ofn_dominion:
     gunType: OFNPISTOL
     zoom: 2.0
     attributes:
-      accuracy: 5
-      recoilV: -1
+      accuracy: '5 + %level% * 0.2'
+      recoilV: '-1 - %level% * 0.2'
+    provider: MEG

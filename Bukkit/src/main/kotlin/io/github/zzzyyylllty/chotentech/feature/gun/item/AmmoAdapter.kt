@@ -1,6 +1,8 @@
 ﻿package io.github.zzzyyylllty.chotentech.feature.gun.item
 
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigParser
 import io.github.zzzyyylllty.chotentech.util.devLog
+import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import io.github.zzzyyylllty.sertraline.data.AbstractSItem
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -34,7 +36,7 @@ fun ammoAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): ItemSta
     if (map.containsKey("gunType") && map.containsKey("attributes") &&
         !map.containsKey("damage") && !map.containsKey("penetration")
     ) {
-        return applyAddonNbt(item, map)
+        return applyAddonNbt(item, sItem, map)
     }
 
     // ── caliber：必需字段，缺失时完全不写 NBT ────────────────────────────────
@@ -64,6 +66,22 @@ fun ammoAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): ItemSta
         result.applyMaxStackSize(stackSize, "ammo")
     }
 
+    GunConfigParser.parseAmmo(sItem.key, map)?.let { ammo ->
+        result.appendEquipmentLore(
+            listOf(
+                equipmentStat("口径", mmUtil.escapeTags(ammo.caliber)),
+                equipmentStat("伤害", equipmentNumber(ammo.damage)),
+                equipmentStat("穿甲", equipmentNumber(ammo.penetration)),
+                equipmentStat("护甲伤害", equipmentNumber(ammo.armorDamage)),
+                equipmentStat("准确率修正", equipmentNumber(ammo.accuracy)),
+                equipmentStat("后坐力倍率", "${equipmentNumber(ammo.recoil)}%"),
+                equipmentStat("弹速倍率", "${equipmentNumber(ammo.speedMult)}×"),
+                equipmentStat("卡壳率", "${equipmentNumber(ammo.stuckChance)}%"),
+                equipmentStat("暴击率", "${equipmentNumber(ammo.critChance)}%"),
+                equipmentStat("弹丸数", ammo.pellets),
+            ),
+        )
+    }
     return result
 }
 

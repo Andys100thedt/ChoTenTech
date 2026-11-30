@@ -160,6 +160,33 @@ class Level2LayoutTest {
     }
 
     @Test
+    fun `the four corridor arms can meet outside a stairwell at a narrow junction`() {
+        val layout = Level2Layout(42L)
+        val anchor = layout.stairwellAt(-1144, 968) ?: error("Expected a stairwell at the junction")
+        val directions = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
+        val extent = 16
+        val arms = directions.map { (dx, dz) -> dx * extent to dz * extent }
+        val corridors = buildSet {
+            for (dx in -extent..extent) for (dz in -extent..extent) {
+                val column = layout.column(anchor.anchorX + dx, anchor.anchorZ + dz)
+                if (column.space == Level2Space.CORRIDOR) add(dx to dz)
+            }
+        }
+        assertTrue(corridors.containsAll(arms))
+
+        val reached = mutableSetOf(arms.first())
+        val queue = ArrayDeque(reached)
+        while (queue.isNotEmpty()) {
+            val (x, z) = queue.removeFirst()
+            for ((dx, dz) in directions) {
+                val next = (x + dx) to (z + dz)
+                if (next in corridors && reached.add(next)) queue.addLast(next)
+            }
+        }
+        assertTrue(reached.containsAll(arms)) { "Corridor arms cut off by stairwell: ${arms - reached}" }
+    }
+
+    @Test
     fun `level two is generated as three vertical floors`() {
         assertEquals(3, Level2Terrain.LEVEL_COUNT)
         assertEquals(14, Level2Terrain.LEVEL_SPACING)

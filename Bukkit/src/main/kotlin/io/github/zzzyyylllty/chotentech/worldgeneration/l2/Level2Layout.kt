@@ -55,16 +55,11 @@ internal class Level2Layout(private val seed: Long) {
         } else 0.0
         val ceiling = (mix(primary.ceiling, secondary.ceiling, blend) + roughness).roundToInt().coerceIn(4, 9)
 
-        stairwellAt(x, z)?.let { stairwell ->
-            return Level2Column(
-                Level2Space.STAIRWELL,
-                region,
-                9,
-                true,
-                stairwellStyle = stairwell.style,
-            )
-        }
-        stairwellEntryAt(x, z)?.let {
+        stairwellNear(x, z, STAIRWELL_RADIUS + 1)?.let { stairwell ->
+            if (abs(x - stairwell.anchorX) <= STAIRWELL_RADIUS && abs(z - stairwell.anchorZ) <= STAIRWELL_RADIUS) {
+                return Level2Column(Level2Space.STAIRWELL, region, 9, true, stairwellStyle = stairwell.style)
+            }
+            // Leave a clear corridor around the shaft so every approach can cross the junction on its own floor.
             return Level2Column(Level2Space.CORRIDOR, region, ceiling, true)
         }
         if (corridor(x, z, radius)) {
@@ -95,25 +90,22 @@ internal class Level2Layout(private val seed: Long) {
      * The nearest junction is selected with rounded floor division so negative
      * coordinates line up exactly with positive coordinates.
      */
-    fun stairwellAt(x: Int, z: Int): Level2Stairwell? {
+    fun stairwellAt(x: Int, z: Int): Level2Stairwell? = stairwellNear(x, z, STAIRWELL_RADIUS)
+
+    private fun stairwellNear(x: Int, z: Int, radius: Int): Level2Stairwell? {
         val cellX = floorDiv(x - JUNCTION + GRID_SIZE / 2, GRID_SIZE)
         val cellZ = floorDiv(z - JUNCTION + GRID_SIZE / 2, GRID_SIZE)
         val anchorX = cellX * GRID_SIZE + JUNCTION
         val anchorZ = cellZ * GRID_SIZE + JUNCTION
-        if (abs(x - anchorX) > STAIRWELL_RADIUS || abs(z - anchorZ) > STAIRWELL_RADIUS) return null
+        if (abs(x - anchorX) > radius || abs(z - anchorZ) > radius) return null
         return stairwellAnchor(cellX, cellZ, anchorX, anchorZ)
     }
 
-    /** Returns a one-block-wide corridor entry on each side of a stairwell. */
+    /** Returns the stairwell for the corridor column just outside each of its three doors. */
     fun stairwellEntryAt(x: Int, z: Int): Level2Stairwell? {
-        val cellX = floorDiv(x - JUNCTION + GRID_SIZE / 2, GRID_SIZE)
-        val cellZ = floorDiv(z - JUNCTION + GRID_SIZE / 2, GRID_SIZE)
-        val anchorX = cellX * GRID_SIZE + JUNCTION
-        val anchorZ = cellZ * GRID_SIZE + JUNCTION
-        val dx = x - anchorX
-        val dz = z - anchorZ
-        val stairwell = stairwellAnchor(cellX, cellZ, anchorX, anchorZ) ?: return null
-        if (STAIRWELL_ENTRIES.none { rotate(it, stairwell.style) == (dx to dz) }) return null
+        val stairwell = stairwellNear(x, z, STAIRWELL_RADIUS + 1) ?: return null
+        val offset = (x - stairwell.anchorX) to (z - stairwell.anchorZ)
+        if (STAIRWELL_ENTRIES.none { rotate(it, stairwell.style) == offset }) return null
         return stairwell
     }
 

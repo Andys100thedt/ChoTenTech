@@ -1,34 +1,50 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
+import io.github.zzzyyylllty.chotentech.feature.gun.item.AddonItems
 import io.github.zzzyyylllty.chotentech.util.devLog
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import taboolib.module.nms.ItemTag
+import taboolib.module.nms.ItemTagType
 import taboolib.module.nms.getItemTag
 
 /** 已安装配件及有效属性；只合并写 sertraline_data.gun.addons，不触碰 GunState 字段。 */
+data class InstalledAddon(val id: String, val level: Int)
+
 object AddonManager {
     private const val ROOT = "sertraline_data.gun"
 
-    fun readAddons(held: ItemStack): MutableMap<String, String> {
-        val result = linkedMapOf<String, String>()
+    fun readAddons(held: ItemStack): MutableMap<String, InstalledAddon> {
+        val result = linkedMapOf<String, InstalledAddon>()
         try {
             val gun = held.getItemTag().getDeep(ROOT) as? ItemTag ?: return result
             val addons = gun["addons"] as? ItemTag ?: return result
             for (slot in addons.keys) {
-                val id = addons[slot]?.asString()?.trim().orEmpty()
-                if (id.isNotEmpty()) result[slot.uppercase()] = id
+                val entry = addons[slot] ?: continue
+                val (id, level) = when (entry.type) {
+                    ItemTagType.STRING -> entry.asString() to 0
+                    ItemTagType.COMPOUND -> entry.asCompound().let { data ->
+                        data["id"]?.asString().orEmpty() to (data["level"]?.asInt() ?: 0)
+                    }
+                    else -> continue
+                }
+                if (id.isNotBlank()) result[slot.uppercase()] = InstalledAddon(id.trim(), level.coerceIn(ADDON_LEVELS))
             }
         } catch (_: Exception) {
         }
         return result
     }
 
-    fun writeAddons(held: ItemStack, addons: Map<String, String>): Boolean {
+    fun writeAddons(held: ItemStack, addons: Map<String, InstalledAddon>): Boolean {
         return try {
             val tag = held.getItemTag()
             val value = ItemTag()
-            for ((slot, id) in addons) value[slot.uppercase()] = id
+            for ((slot, addon) in addons) {
+                value[slot.uppercase()] = ItemTag().apply {
+                    this["id"] = addon.id
+                    this["level"] = addon.level
+                }
+            }
             tag.putDeep("$ROOT.addons", value)
             tag.saveTo(held)
             true
@@ -39,18 +55,21 @@ object AddonManager {
     }
 
     fun installed(held: ItemStack): List<AddonData> =
-        readAddons(held).values.mapNotNull(GunRegistry::addon)
+        readAddons(held).values.mapNotNull { GunRegistry.addon(it.id)?.atLevel(it.level) }
 
     /** 校验并安装；slot 是玩家背包原始槽位。先写 NBT 成功，再消耗一个物品。 */
     fun install(player: Player, held: ItemStack, addonItem: ItemStack, slot: Int): Boolean {
         val gun = GunRegistry.gunOf(held) ?: return false
         val addon = GunRegistry.addonOf(addonItem) ?: return false
         if (!compatible(gun, addon, addon.slot)) return false
+        val level = AddonItems.levelOf(addonItem)
         val current = try { player.inventory.getItem(slot) } catch (_: Exception) { null } ?: return false
-        if (current.amount <= 0 || GunRegistry.addonOf(current)?.id != addon.id) return false
+        if (current.amount <= 0 || GunRegistry.addonOf(current)?.id != addon.id ||
+            AddonItems.levelOf(current) != level
+        ) return false
         val previous = readAddons(held)
         if (previous.containsKey(addon.slot)) return false
-        val updated = previous.toMutableMap().apply { this[addon.slot] = addon.id }
+        val updated = previous.toMutableMap().apply { this[addon.slot] = InstalledAddon(addon.id, level) }
 
         if (!writeAddons(held, updated)) {
             // writeAddons 可能只完成了一部分，尽力恢复旧 map；背包配件绝不扣除。
@@ -139,7 +158,7 @@ object AddonManager {
         installed(held).map { it.suppressor }.filter { it > 0.0 }.minOrNull() ?: 1.0
 
     fun zoom(held: ItemStack): Double =
-        readAddons(held)["SIGHT"]?.let(GunRegistry::addon)?.zoom ?: 1.0
+        GunRegistry.addon(readAddons(held)["SIGHT"]?.id)?.zoom ?: 1.0
 
     fun hasThermal(held: ItemStack): Boolean = installed(held).any { it.thermal }
 }

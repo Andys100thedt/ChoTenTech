@@ -124,7 +124,11 @@ data class AddonData(
     val suppressor: Double = 0.0,
     val zoom: Double = 1.0,
     val thermal: Boolean = false,
-)
+    val provider: String? = null,
+    val attributesByLevel: Map<Int, Map<String, Double>> = emptyMap(),
+) {
+    fun atLevel(level: Int): AddonData = copy(attributes = attributesByLevel[level] ?: attributes)
+}
 
 /**
  * 护甲静态配置（来自 `armor` 段）。
@@ -302,15 +306,18 @@ object GunConfigParser {
             val slot = str(map, "slot", "").trim()
             if (slot.isEmpty()) return fail("addon", id, "缺少必要字段 slot")
 
+            val attributes = addonAttributes(id, sub(map, "attributes"))
             AddonData(
                 id = id,
                 gunType = strList(map, "gunType") ?: emptyList(),
                 slot = slot.uppercase(),
                 caliber = str(map, "caliber", "").trim().ifEmpty { null },
-                attributes = dblMap(sub(map, "attributes")),
+                attributes = attributes.getValue(0),
                 suppressor = dbl(map, "suppressor", 0.0),
                 zoom = dbl(map, "zoom", 1.0),
                 thermal = bool(map, "thermal", false),
+                provider = str(map, "provider", "").trim().uppercase(java.util.Locale.ROOT).ifEmpty { null },
+                attributesByLevel = attributes,
             )
         } catch (e: Exception) {
             devLog("[Gun] 解析 addon 段失败 (id=$id): ${e.message}")
@@ -477,16 +484,33 @@ object GunConfigParser {
         return sorted
     }
 
-    /** addon.attributes：键是属性名，值是数字，统一转 Double，非数字项丢弃。 */
-    private fun dblMap(raw: Map<*, *>?): Map<String, Double> {
-        if (raw == null || raw.isEmpty()) return emptyMap()
-        val parsed = LinkedHashMap<String, Double>(raw.size)
-        for ((k, v) in raw) {
+    private val addonArithmetic = Regex("""(?:%level%|[0-9.eE+*/%()\s-])+""")
+
+    private fun addonAttributes(id: String, raw: Map<*, *>?): Map<Int, Map<String, Double>> {
+        val byLevel = ADDON_LEVELS.associateWith { linkedMapOf<String, Double>() }
+        for ((k, v) in raw.orEmpty()) {
             val key = k?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-            val value = v?.toString()?.trim()?.toDoubleOrNull() ?: continue
-            parsed[key] = value
+            val source = v?.toString()?.trim().orEmpty()
+            try {
+                val constant = source.toDoubleOrNull()
+                val values = if (constant != null) {
+                    ADDON_LEVELS.map { constant }
+                } else {
+                    require(addonArithmetic.matches(source)) { "仅支持数字、算术运算和 %level%" }
+                    val expression = io.github.zzzyyylllty.chotentech.util.JexlUtil.prodJexlCompiler
+                        .compileToExpression(source.replace("%level%", "level"))
+                    ADDON_LEVELS.map { level ->
+                        (expression.eval(mapOf("level" to level.toDouble())) as? Number)?.toDouble()
+                            ?: error("等级 $level 的结果不是数字")
+                    }
+                }
+                require(values.all(Double::isFinite)) { "结果包含非有限数值" }
+                byLevel.forEach { (level, attributes) -> attributes[key] = values[level] }
+            } catch (e: Exception) {
+                devLog("[Gun] 跳过配件 $id 的属性 $key: ${e.message}")
+            }
         }
-        return parsed
+        return byLevel
     }
 
     /** 「必须是正数」的配置项：非正 / 非有限一律回退到全局缺省值（文档 §2.3 的承诺）。 */

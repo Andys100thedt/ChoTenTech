@@ -34,6 +34,7 @@ object GunRegistry {
      * 全量原子重建注册表；可在异步重载中调用，发布前读线程始终看到旧快照。
      */
     fun reload() {
+        AddonSettings.load()
         val items = try {
             Sertraline.api().getAllItems()
         } catch (e: Exception) {

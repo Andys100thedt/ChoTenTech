@@ -23,7 +23,7 @@ object GunExampleItems {
     fun onSertralineReload(event: SertralineReloadEvent) {
         // Sertraline's full workspace reload atomically replaces itemMap **and** drops every
         // processor registered through itemManager(), so both have to be restored here:
-        //  1) re-register our item segments (itemdef / model / mag / ammo / addon / armor)
+        //  1) re-register our item segments (itemdef / model / gun / mag / ammo / addon / armor)
         //  2) re-add the ChoTenTech-owned item definitions themselves
         GunItemProcessors.register()
         load()

@@ -24,6 +24,7 @@
 | `/cttgun info <sertraline_id>` | 输出该 Sertraline ID 在 gun/mag/ammo/addon/armor 各段的解析结果 | `chotentech.command.gun` |
 | `/cttgun give <sertraline_id>` | 用 Sertraline 构建 1 个该 ID 的物品给自己 | `chotentech.command.gun` |
 | `/cttgun give <sertraline_id> <amount>` | 构建指定数量的该物品 | `chotentech.command.gun` |
+| `/cttgun give <sertraline_id> <amount> <level>` | 构建指定等级的配件 | `chotentech.command.gun` |
 | `/cttgun fill <ammo_id>` | 往手持枪械的 `magAmmo` 写入默认 8 发子弹 | `chotentech.command.gun` |
 | `/cttgun fill <ammo_id> <count>` | 写入指定发数 | `chotentech.command.gun` |
 | `/cttgun state` | 打印手持枪械的原始 NBT + 运行时状态 | `chotentech.command.gun` |
@@ -81,26 +82,27 @@
   - 五段都没命中 → 输出「未找到 `<id>` 的 gun / mag / ammo / addon / armor 配置」，并提示若刚改过物品配置先执行 `/ctt reload`。
 - **示例**：`/ctt gun info ofn_pistol`
 
-### `/cttgun give <sertraline_id> [amount]`
+### `/cttgun give <sertraline_id> [amount] [level]`
 
-- **用途**：通过 Sertraline 实际构建一次物品并发给自己（等价于线上发一把枪/一个弹匣/一发子弹）。
+- **用途**：通过 Sertraline 构建物品并发给自己。
 - **参数**：
 
   | 参数 | 类型/含义 | 是否必填 | 可选值/自动补全 |
   |---|---|---|---|
   | `sertraline_id` | Sertraline 物品 ID | 必填 | `GunRegistry.allIds()` |
   | `amount` | 数量（整数） | 可选，缺省 1 | 补全 `1` `8` `16` `32` `64` |
+  | `level` | 配件等级（整数） | 可选，省略时按 `addons-setting.yml` 的权重逐个随机 | `0` 到 `10`，仅配件可用 |
 
 - **权限**：`chotentech.command.gun`。
 - **执行者要求**：**仅玩家**（`giveItem` 中 `sender as? Player` 为空时报「该指令只能由玩家执行（需要把物品放进你的背包）」）。
 - **行为说明**：
   - `amount` 经 `toIntOrNull()` 解析，失败按 `-1` 处理 → 输出「数量必须是正整数」。
   - 实际上限为 `36 * 64`（2304），超过会被裁剪。
-  - 调用 `Sertraline.api().buildItem(id, player, amount = count)`；异常 → 「构建物品失败: …」；返回 null → 「未能构建物品 `<id>`（Sertraline 里没有这个 ID，或该物品构建失败）」。
+  - 配件逐件构建并保存等级。配件的 `addon.provider` 决定组织与品质代号，`addon.attributes` 支持数字和带 `%level%` 的算术表达式。安装和卸下会保留等级。
   - 构建后调用 `GunItemProcessors.probeBuilt(item)` 自检名称/描述是否真的落上；若未落上会额外警告「⚠ `<id>` 的段落处理器似乎没生效：…」，并提示执行 `/ctt gun processors` 查看注册状态，通常原因是 Sertraline 版本低于 3.13.0.2 或未重启服务端。
   - 物品优先放入背包；背包满时剩余部分 `dropItemNaturally` 掉落在脚下，并在成功消息后追加「（背包已满，多余掉落在地上）」。
   - 成功消息会标注该 ID 的归属类型：枪械 / 弹匣 / 子弹 / 配件 / 护甲 / 未登记枪械段的物品。
-- **示例**：`/ctt gun give ofn_pistol 1`、`/ctt gun give ofn_pistol_mag 4`
+- **示例**：`/cttgun give gunaddon_ofn_dominion 1 10`、`/cttgun give gunaddon_ofn_dominion 4`、`/cttgun give ofn_pistol 1`
 
 ### `/cttgun fill <ammo_id> [count]`
 
@@ -197,7 +199,7 @@
   - 外部登记表（`Sertraline.api().registeredItemProcessors()`）；
   - live 处理器表（`Sertraline.api().itemManager().listProcessors()`）；
   - 枪械菜单形态：对话框（Dialog）或箱子界面（老服务端回退）；
-  - 6 个段落是否全部挂在 live 表上（未挂上会明确列出）；
+  - 枪械物品段落是否全部注册（未注册的段落会明确列出）；
   - 现场用 `GunItemProcessors.probe("ofn_pistol")` 构建一次示例枪的探测结果。
 - **示例**：`/ctt gun processors`
 

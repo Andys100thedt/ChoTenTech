@@ -41,9 +41,10 @@ fun itemdefAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): Item
     map["name"]?.toString()?.toComponent()?.let { PlatformCompat.setDisplayName(meta, it) }
 
     // ── desc：多行描述，作为 Lore 的前置行；原有 Lore 保留在后面 ───────────────
+    val isEquipment = equipmentSections.any { sItem.config[it] is Map<*, *> }
     val descLore = map["desc"].asListEnhanced()
         ?.performPlaceholders(sItem, player)
-        ?.map { it.toComponent() }
+        ?.map { line -> if (isEquipment) ("<!i><gray>" + line).toComponent() else line.toComponent() }
         ?: emptyList()
     if (descLore.isNotEmpty()) {
         val originLore = PlatformCompat.getLore(item) ?: emptyList()
@@ -91,6 +92,8 @@ fun itemdefAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): Item
     item.itemMeta = meta
     return item
 }
+
+private val equipmentSections = listOf("gun", "mag", "ammo", "addon", "armor")
 
 /**
  * `ItemMeta#setEnchantmentGlintOverride` 是 1.20.5+ 的 API，在 legacy12（MC 1.12.2 编译面）

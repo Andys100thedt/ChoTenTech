@@ -1,5 +1,7 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
+import io.github.zzzyyylllty.chotentech.feature.gun.item.appendEquipmentLore
+import io.github.zzzyyylllty.chotentech.feature.gun.item.magazineCapacityLore
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import org.bukkit.Bukkit
 import org.bukkit.Location
@@ -9,7 +11,6 @@ import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.ItemStack
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /** 弹匣菜单的交互模式。 */
 enum class MagMenuMode {
@@ -140,7 +141,6 @@ object MagMenu {
         }
         val ammo = MagazineCore.readAmmo(held)
         val capacity = mag.capacity.coerceAtLeast(0)
-        val ratio = MagazineCore.percent(ammo, capacity)
         val matchingAmmo = GunAction.firstMatchingAmmo(player, mag)
         val matchingCount = if (matchingAmmo == null) 0 else GunAction.countAmmo(player, matchingAmmo)
         val notFull = ammo.size < capacity
@@ -148,7 +148,10 @@ object MagMenu {
         val hasAmmo = ammo.isNotEmpty()
 
         // ---------- 0 预览 ----------
-        inventory.setItem(SLOT_PREVIEW, previewItem(held, mag, ammo, capacity))
+        inventory.setItem(SLOT_PREVIEW, held.clone().apply {
+            amount = 1
+            appendEquipmentLore(listOf(magazineCapacityLore(capacity)))
+        })
 
         // ---------- 2 检视 ----------
         inventory.setItem(
@@ -215,7 +218,7 @@ object MagMenu {
                     hasAmmo,
                     listOf(
                         "<#A9B4C3>进入退弹模式，点击背包逐发退出",
-                        "<#A9B4C3>当前弹匣：<#EFDF8F>${ammo.size}/$capacity",
+                        magazineCapacityLore(capacity),
                     ),
                     "弹匣里没有子弹",
                 )
@@ -229,9 +232,7 @@ object MagMenu {
                 Material.PAPER,
                 "<gold>状态</gold>",
                 buildList {
-                    add("<#A9B4C3>装填 <#F2F5FA>${ammo.size}<#6E7A8C>/</#6E7A8C><#F2F5FA>$capacity" +
-                        "</#F2F5FA> <#6E7A8C>(${(ratio * 100.0).roundToInt()}%)")
-                    add("<#A9B4C3>档位 ${MagazineCore.fillText(ratio)}")
+                    add(magazineCapacityLore(capacity))
                     add("<#A9B4C3>匹配子弹 <#EFDF8F>${matchingAmmo ?: "无"} <#A9B4C3>×<#EFDF8F>$matchingCount")
                     add(
                         "<#A9B4C3>快速换弹 " +
@@ -468,48 +469,6 @@ object MagMenu {
         for (slot in 0 until SIZE) {
             inventory.setItem(slot, filler)
         }
-    }
-
-    private fun previewItem(
-        held: ItemStack,
-        mag: MagData,
-        ammo: List<String>,
-        capacity: Int,
-    ): ItemStack {
-        val preview = held.clone()
-        val meta = preview.itemMeta ?: return preview
-        val existing = meta.lore() ?: emptyList()
-        val ratio = MagazineCore.percent(ammo, capacity)
-        val lines = mutableListOf<String>()
-        lines += "<#6E7A8C>─────────────────────"
-        lines += "<#A9B4C3>口径 <#EFDF8F>${mag.caliber}"
-        lines += "<#A9B4C3>装填 <#F2F5FA>${ammo.size}<#6E7A8C>/</#6E7A8C><#F2F5FA>$capacity" +
-            "</#F2F5FA> <#6E7A8C>(${(ratio * 100.0).roundToInt()}%)"
-        lines += "<#A9B4C3>档位 ${MagazineCore.fillText(ratio)}"
-        if (ammo.isEmpty()) {
-            lines += "<#A9B4C3>弹种 <#6E7A8C>无"
-        } else {
-            val kinds = ammo.groupingBy { it }.eachCount().entries
-                .sortedByDescending { it.value }
-                .take(5)
-            for ((index, entry) in kinds.withIndex()) {
-                val prefix = if (index == 0) "<#A9B4C3>弹种 " else "<#A9B4C3>     "
-                lines += "$prefix<#F2F5FA>${entry.key}</#F2F5FA> <#6E7A8C>×</#6E7A8C><#F2F5FA>${entry.value}</#F2F5FA>"
-            }
-            if (kinds.size >= 5) {
-                lines += "<#6E7A8C>    ……（最多显示 5 条）"
-            }
-        }
-        lines += "<#A9B4C3>快速换弹 " + if (mag.allowFastReload) {
-            "<#8FD4A6>允许"
-        } else {
-            "<#E08A98>不允许"
-        }
-        lines += "<#6E7A8C>─────────────────────"
-        meta.lore(existing + lines.map { mmUtil.deserialize(it) })
-        preview.itemMeta = meta
-        preview.amount = 1
-        return preview
     }
 
     private fun num(value: Double): String {

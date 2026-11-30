@@ -91,6 +91,8 @@ class UserDataRow {
 }
 
 object DataManager {
+    // Temporarily pause chunk metadata persistence.
+    internal const val CHUNK_PDC_ENABLED = false
 
     val userDataMapper by mapper<UserDataRow>(db("config.yml", "database", "chotentech.db"))
 
@@ -143,6 +145,7 @@ object DataManager {
 
     /** Called from ChunkLoadEvent. Read PDC immediately while the event's chunk is on the main thread. */
     fun loadChunkDataQuery(chunk: Chunk) {
+        if (!CHUNK_PDC_ENABLED) return
         if (!Bukkit.isPrimaryThread()) {
             warning("区块加载数据查询必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
             return
@@ -225,6 +228,7 @@ object DataManager {
     }
 
     fun autoLoadChunk() {
+        if (!CHUNK_PDC_ENABLED) return
         autoLoadTask?.cancel()
         autoLoadTask = null
         loadRecoveryJournal()
@@ -301,6 +305,7 @@ object DataManager {
     }
 
     fun loadChunkData(chunk: Chunk) {
+        if (!CHUNK_PDC_ENABLED) return
         if (!Bukkit.isPrimaryThread()) {
             warning("区块数据读取必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
             return
@@ -342,6 +347,7 @@ object DataManager {
 
     /** 标记区块为 dirty；实际写入 chunk PDC 会在主线程完成。 */
     fun markChunkDirty(world: String, x: Int, z: Int) {
+        if (!CHUNK_PDC_ENABLED) return
         if (!Bukkit.isPrimaryThread()) {
             submit { markChunkDirty(world, x, z) }
             return
@@ -359,6 +365,7 @@ object DataManager {
     }
     /** Coordinates can safely cross threads; all Bukkit lookups are deferred to the main thread. */
     fun saveChunkData(world: String, x: Int, z: Int): Boolean {
+        if (!CHUNK_PDC_ENABLED) return false
         if (!Bukkit.isPrimaryThread()) {
             submit { saveChunkData(world, x, z) }
             return false
@@ -375,6 +382,7 @@ object DataManager {
     }
     /** Synchronously persist dirty data into the loaded chunk's PDC. */
     fun saveChunkData(chunk: Chunk): Boolean {
+        if (!CHUNK_PDC_ENABLED) return false
         if (!Bukkit.isPrimaryThread()) {
             warning("区块数据保存必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
             return false
@@ -408,6 +416,7 @@ object DataManager {
 
     /** Save before unloading; retain dirty data in memory when the write fails. */
     fun unloadChunkData(chunk: Chunk): Boolean {
+        if (!CHUNK_PDC_ENABLED) return true
         if (!Bukkit.isPrimaryThread()) {
             warning("卸载区块数据必须在服务器主线程执行")
             return false
@@ -438,6 +447,7 @@ object DataManager {
     }
 
     fun clearChunkData(chunk: Chunk): Boolean {
+        if (!CHUNK_PDC_ENABLED) return false
         if (!Bukkit.isPrimaryThread()) {
             warning("清理区块数据必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
             return false
@@ -454,6 +464,7 @@ object DataManager {
 
     /** Scan blocks on the main thread, then persist the snapshot to the chunk PDC on that thread. */
     fun logUnbreakChunkData(chunk: Chunk): Boolean {
+        if (!CHUNK_PDC_ENABLED) return false
         if (!Bukkit.isPrimaryThread()) {
             warning("区块扫描必须在服务器主线程执行；拒绝跨线程保存 Chunk 引用")
             return false
@@ -748,6 +759,7 @@ object DataManager {
 
     /** Persist at most [maxChunks] dirty chunks; the queue is owned by the server thread. */
     fun flushDirtyChunks(maxChunks: Int = 2): Int {
+        if (!CHUNK_PDC_ENABLED) return 0
         require(maxChunks > 0) { "maxChunks must be positive" }
         if (!Bukkit.isPrimaryThread()) {
             submit { flushDirtyChunks(maxChunks) }
@@ -911,6 +923,8 @@ object DataManager {
                 warning("保存玩家数据失败 $uuid: ${e.message}")
             }
         }
+        if (!CHUNK_PDC_ENABLED) return
+
         // Save dirty chunk PDC synchronously while already-loaded chunks remain accessible.
         if (!Bukkit.isPrimaryThread()) {
             warning("停服时区块保存未执行：生命周期回调不在服务器主线程")

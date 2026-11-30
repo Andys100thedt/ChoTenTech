@@ -1,8 +1,8 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
+import io.github.zzzyyylllty.chotentech.feature.gun.item.AddonItems
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmPlainUtil
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
-import io.github.zzzyyylllty.sertraline.Sertraline
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.entity.Player
@@ -53,13 +53,13 @@ object ModMenu {
         inventory.setItem(SLOT_PREVIEW, preview(player, held, gun, installed))
 
         for ((slot, position) in SLOT_POSITIONS) {
-            val id = installed[slot]
-            val addon = GunRegistry.addon(id)
+            val entry = installed[slot]
+            val addon = GunRegistry.addon(entry?.id)
             inventory.setItem(position, when {
                 gun.addonSlots.none { it.equals(slot, true) } -> menuItem(
                     Material.BARRIER, "<#6E7A8C>$slot</#6E7A8C>", listOf("<#E08A98>此枪不支持"),
                 )
-                addon != null -> addonIcon(player, addon)
+                addon != null && entry != null -> addonIcon(player, addon, entry.level)
                 else -> menuItem(
                     icon(slot), "<#F2F5FA>$slot</#F2F5FA>",
                     listOf("<#A9B4C3>点击从背包装入第一个匹配配件"),
@@ -82,16 +82,17 @@ object ModMenu {
             menuActionBar(player, "<#E08A98>此枪不支持该配件槽")
             return
         }
-        val oldId = AddonManager.readAddons(held)[addonSlot]
-        val success = if (oldId != null) {
-            val old = GunRegistry.addon(oldId)
+        val installed = AddonManager.readAddons(held)
+        val oldEntry = installed[addonSlot]
+        val success = if (oldEntry != null) {
+            val old = GunRegistry.addon(oldEntry.id)
             if (old == null) {
                 menuActionBar(player, "<#E08A98>旧配件已失效，已中止卸下")
                 return
             }
             // 先用旧 ID 构建返还物；任何构建失败都发生在 NBT 卸下之前。
             val returnItem = try {
-                Sertraline.api().buildItem(oldId, player)
+                AddonItems.build(old.id, player, oldEntry.level)
             } catch (_: Exception) {
                 null
             }
@@ -102,8 +103,7 @@ object ModMenu {
             val removed = AddonManager.uninstall(player, held, addonSlot)
             if (removed && !giveBack(player, returnItem)) {
                 // 已在 uninstall 成功后才交付；交付异常则恢复完整旧配件 map。
-                val restored = AddonManager.readAddons(held).apply { this[addonSlot] = oldId }
-                if (!AddonManager.writeAddons(held, restored)) {
+                if (!AddonManager.writeAddons(held, installed)) {
                     menuActionBar(player, "<#E08A98>配件返还及 NBT 回滚失败，请联系管理员")
                     render(player, player.openInventory.topInventory)
                     return
@@ -173,13 +173,13 @@ object ModMenu {
         false
     }
 
-    private fun preview(player: Player, held: ItemStack, gun: GunData, addons: Map<String, String>): ItemStack {
+    private fun preview(player: Player, held: ItemStack, gun: GunData, addons: Map<String, InstalledAddon>): ItemStack {
         val result = held.clone().apply { amount = 1 }
         val meta = result.itemMeta ?: return result
         val old = meta.lore() ?: emptyList()
         val lines = mutableListOf("<#6E7A8C>─────────────────────", "<#A9B4C3>口径 <#EFDF8F>${gun.caliber}")
         if (addons.isEmpty()) lines += "<#A9B4C3>已装配件 <#6E7A8C>无" else {
-            for ((slot, id) in addons) lines += "<#A9B4C3>$slot <#EFDF8F>${addonName(player, id)}"
+            for ((slot, addon) in addons) lines += "<#A9B4C3>$slot <#EFDF8F>${addonName(player, addon)}"
         }
         lines += "<#6E7A8C>─────────────────────"
         meta.lore(old + lines.map(mmUtil::deserialize))
@@ -187,14 +187,13 @@ object ModMenu {
         return result
     }
 
-    private fun addonIcon(player: Player, addon: AddonData): ItemStack {
-        val item = try { Sertraline.api().buildItem(addon.id, player) } catch (_: Exception) { null }
+    private fun addonIcon(player: Player, addon: AddonData, level: Int): ItemStack {
+        val item = try { AddonItems.build(addon.id, player, level) } catch (_: Exception) { null }
             ?: ItemStack(Material.PAPER)
         item.amount = 1
         val meta = item.itemMeta ?: return item
         val lore = (meta.lore() ?: emptyList()).toMutableList()
         lore += mmUtil.deserialize("<#6E7A8C>槽位 ${addon.slot}")
-        for ((key, value) in addon.attributes) lore += mmUtil.deserialize(coloredDelta(key, value))
         if (addon.zoom != 1.0) lore += mmUtil.deserialize("<#A9B4C3>瞄具倍率 <#EFDF8F>${num(addon.zoom)}x")
         if (addon.suppressor > 0.0) lore += mmUtil.deserialize("<#A9B4C3>音量倍率 <#EFDF8F>${num(addon.suppressor)}")
         if (addon.thermal) lore += mmUtil.deserialize("<#8FD4A6>热成像")
@@ -229,10 +228,10 @@ object ModMenu {
         else -> "<#6E7A8C>$key ±0"
     }
 
-    private fun addonName(player: Player, id: String): String = try {
-        val component = Sertraline.api().buildItem(id, player)?.itemMeta?.displayName()
-        component?.let(mmPlainUtil::serialize)?.trim()?.ifEmpty { id } ?: id
-    } catch (_: Exception) { id }
+    private fun addonName(player: Player, addon: InstalledAddon): String = try {
+        val component = AddonItems.build(addon.id, player, addon.level)?.itemMeta?.displayName()
+        component?.let(mmPlainUtil::serialize)?.trim()?.ifEmpty { addon.id } ?: addon.id
+    } catch (_: Exception) { addon.id }
 
     private fun icon(slot: String): Material = when (slot) {
         "MUZZLE" -> Material.BLAST_FURNACE

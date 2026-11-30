@@ -23,6 +23,7 @@ object GunItemProcessors {
         linkedMapOf(
             "itemdef" to ::itemdefAdapter,
             "model" to ::modelAdapter,
+            "gun" to ::gunLoreAdapter,
             "mag" to ::magAdapter,
             "ammo" to ::ammoAdapter,
             "addon" to ::addonAdapter,

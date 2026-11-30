@@ -2,6 +2,7 @@ package io.github.zzzyyylllty.chotentech.feature.gun
 
 import io.github.zzzyyylllty.chotentech.util.minimessage.legacyToMiniMessage
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmPlainUtil
+import io.github.zzzyyylllty.chotentech.feature.gun.item.magazineCapacityLore
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import net.kyori.adventure.audience.Audience
 import org.bukkit.Bukkit
@@ -270,7 +271,7 @@ object GunMenu {
                 listOf(
                     "<#A9B4C3>查看弹匣装填情况",
                     if (state.mag.isEmpty()) "<#A9B4C3>当前：<#6E7A8C>无弹匣"
-                    else "<#A9B4C3>当前：<#EFDF8F>${state.magAmmo.size} / $capacity",
+                    else magazineCapacityLore(capacity),
                 ),
                 "枪上没有弹匣",
             ),
@@ -382,8 +383,7 @@ object GunMenu {
         lines += if (state.mag.isEmpty()) {
             "<#A9B4C3>弹匣 <#6E7A8C>无弹匣"
         } else {
-            "<#A9B4C3>弹匣 <#F2F5FA>${state.magAmmo.size}<#6E7A8C>/</#6E7A8C><#F2F5FA>$capacity" +
-                "</#F2F5FA> <#6E7A8C>(${state.mag})"
+            magazineCapacityLore(capacity)
         }
         lines += "<#A9B4C3>膛内 <#F2F5FA>${if (state.chamber > 0) 1 else 0}<#6E7A8C>/</#6E7A8C><#F2F5FA>1</#F2F5FA>"
         lines += "<#A9B4C3>热量 <#F2F5FA>${GunSettings.heatTierText(GunSettings.heatTier(state.heat))}" +
@@ -480,9 +480,10 @@ object GunMenu {
     internal fun addonsText(player: Player, held: ItemStack): String {
         val addons = AddonManager.readAddons(held)
         if (addons.isEmpty()) return "无"
-        return addons.entries.joinToString("、") { (slot, id) ->
+        return addons.entries.joinToString("、") { (slot, addon) ->
+            val id = addon.id
             val name = try {
-                io.github.zzzyyylllty.sertraline.Sertraline.api().buildItem(id, player)
+                io.github.zzzyyylllty.chotentech.feature.gun.item.AddonItems.build(id, player, addon.level)
                     ?.itemMeta?.displayName()?.let(mmPlainUtil::serialize)?.trim()?.ifEmpty { id } ?: id
             } catch (_: Exception) { id }
             "$slot=$name"

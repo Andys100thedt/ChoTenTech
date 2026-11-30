@@ -1,6 +1,7 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
 import io.github.zzzyyylllty.chotentech.util.devLog
+import io.github.zzzyyylllty.chotentech.feature.gun.item.magazineCapacityLore
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import io.papermc.paper.dialog.Dialog
 import io.papermc.paper.registry.data.dialog.ActionButton
@@ -229,8 +230,7 @@ private object GunDialogImpl {
         lines += if (state.mag.isEmpty()) {
             "<#A9B4C3>弹匣 <#6E7A8C>无弹匣"
         } else {
-            "<#A9B4C3>弹匣 <#F2F5FA>${state.magAmmo.size}<#6E7A8C>/</#6E7A8C><#F2F5FA>$capacity" +
-                "</#F2F5FA> <#6E7A8C>(${state.mag})"
+            magazineCapacityLore(capacity)
         }
         lines += "<#A9B4C3>膛内 <#F2F5FA>${if (state.chamber > 0) 1 else 0}<#6E7A8C>/</#6E7A8C><#F2F5FA>1"
         lines += "<#A9B4C3>热量 <#F2F5FA>${GunSettings.heatTierText(GunSettings.heatTier(state.heat))}" +
@@ -329,7 +329,7 @@ private object GunDialogImpl {
         buttons += button(
             label = "检视弹匣",
             enabled = canInspectMag,
-            enabledTip = if (canInspectMag) "当前：${state.magAmmo.size} / $capacity" else "",
+            enabledTip = if (canInspectMag) magazineCapacityLore(capacity) else "",
             disabledTip = "枪上没有弹匣",
             player = player,
         ) { target ->

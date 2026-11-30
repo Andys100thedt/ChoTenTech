@@ -1,5 +1,6 @@
 ﻿package io.github.zzzyyylllty.chotentech.feature.gun.item
 
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigParser
 import io.github.zzzyyylllty.chotentech.util.devLog
 import io.github.zzzyyylllty.sertraline.data.AbstractSItem
 import org.bukkit.entity.Player
@@ -75,6 +76,9 @@ fun magAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): ItemStac
 
     // ── 物品本体：弹匣不可堆叠（只改最大堆叠，amount 保持原样） ────────────────
     result.applyMaxStackSize(1, "mag")
+    GunConfigParser.parseMag(sItem.key, map)?.let {
+        result.appendEquipmentLore(listOf(magazineCapacityLore(it.capacity)))
+    }
 
     return result
 }

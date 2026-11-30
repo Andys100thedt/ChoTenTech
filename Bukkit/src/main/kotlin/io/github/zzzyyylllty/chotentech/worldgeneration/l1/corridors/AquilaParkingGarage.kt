@@ -124,6 +124,8 @@ internal object AquilaParkingGarage {
             }
         }
         if (localCells.isEmpty()) return
+        val flights = (0 until LEVEL_COUNT - 1).map { steps(it, plan.style) }
+        val lowerStepHeights = flights.first().associate { (it.x to it.z) to stairBlockY(0, it.index) }
 
         // Clear old room walls, decorations, and ceilings in the atrium before rebuilding
         // its decks. The second phase below restores only valid floors, steps, and rails.
@@ -142,9 +144,9 @@ internal object AquilaParkingGarage {
 
         // Cut a short opening over only the top three treads of each flight. The rest
         // of each landing remains a walkable platform and a fall-through shaft cannot form.
-        for (segment in 0 until LEVEL_COUNT - 1) {
+        for ((segment, steps) in flights.withIndex()) {
             val upperFloorY = (segment + 1) * LEVEL_SPACING
-            for (step in steps(segment, plan.style).filter { it.index >= 11 }) {
+            for (step in steps.filter { it.index >= 11 }) {
                 setIfLocal(
                     data, baseX, baseZ, plan.centerX + step.x, upperFloorY,
                     plan.centerZ + step.z, Material.AIR
@@ -167,10 +169,9 @@ internal object AquilaParkingGarage {
             }
         }
 
-        for (segment in 0 until LEVEL_COUNT - 1) {
+        for ((segment, steps) in flights.withIndex()) {
             val rotation = plan.style
             val floorY = segment * LEVEL_SPACING
-            val steps = steps(segment, plan.style)
             for (step in steps) {
                 val worldX = plan.centerX + step.x
                 val worldZ = plan.centerZ + step.z
@@ -180,7 +181,17 @@ internal object AquilaParkingGarage {
 
                 val y = stairBlockY(floorY, step.index)
                 val support = if (segment == 0) Material.POLISHED_ANDESITE else Material.DEEPSLATE_BRICKS
-                for (supportY in floorY - 1 until y) {
+                val supportStart = when {
+                    // The middle deck crosses under the upper flight's arrival platform.
+                    segment == 1 && step.landing && step.index == 13 -> floorY + 4
+                    // The middle deck's side exit runs under the first leg of the upper flight.
+                    segment == 1 && step.index in 3..5 -> floorY + 3
+                    else -> floorY - 1
+                }
+                // Preserve two air blocks over the lower flight wherever it crosses under this support.
+                val below = if (segment == 1) lowerStepHeights[step.x to step.z] else null
+                val firstSupportY = below?.let { maxOf(supportStart, it + 3) } ?: supportStart
+                for (supportY in firstSupportY until y) {
                     if (data.getType(x, supportY, z) == Material.AIR) {
                         data.setBlock(x, supportY, z, support)
                     }

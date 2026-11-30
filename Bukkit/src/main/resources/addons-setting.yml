@@ -1,0 +1,170 @@
+providers:
+  MEG:
+    chinese: "探险者总署"
+    color: "#FFF3A8"
+  BNTG:
+    chinese: "不结盟贸易集团"
+    color: "#5EAE56"
+  UEC:
+    chinese: "无羁探险者联盟"
+    color: "#AE565E"
+
+random:
+  levels:
+    10: 3
+    9: 5
+    8: 8
+    7: 10
+    6: 14
+    5: 20
+    4: 15
+    3: 8
+    2: 7
+    1: 5
+    0: 5
+
+
+levels:
+  10:
+    chinese: "最佳"
+    color: "#8BFEAD"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "AAAA"
+      BNTG:
+        icon: "[B]"
+        prompt: "10TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "优等"
+  9:
+    chinese: "极好"
+    color: "#9AC99A"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "AAA"
+      BNTG:
+        icon: "[B]"
+        prompt: "9TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "正常I"
+  8:
+    chinese: "优良"
+    color: "#A5C99C"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "AA"
+      BNTG:
+        icon: "[B]"
+        prompt: "8TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "正常II"
+  7:
+    chinese: "较好"
+    color: "#B2CDA2"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "A"
+      BNTG:
+        icon: "[B]"
+        prompt: "7TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "正常III"
+  6:
+    chinese: "中等"
+    color: "#D7C785"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "BBB"
+      BNTG:
+        icon: "[B]"
+        prompt: "6TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "正常IV"
+  5:
+    chinese: "尚可"
+    color: "#CFC18C"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "BB"
+      BNTG:
+        icon: "[B]"
+        prompt: "5TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "要注I"
+  4:
+    chinese: "欠佳"
+    color: "#C7B98C"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "B"
+      BNTG:
+        icon: "[B]"
+        prompt: "4TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "要注II"
+  3:
+    chinese: "较差"
+    color: "#D4AB85"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "CCC"
+      BNTG:
+        icon: "[B]"
+        prompt: "3TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "要管"
+  2:
+    chinese: "糟糕"
+    color: "#CC9C79"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "CC"
+      BNTG:
+        icon: "[B]"
+        prompt: "2TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "破损"
+  1:
+    chinese: "极差"
+    color: "#C49276"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "C"
+      BNTG:
+        icon: "[B]"
+        prompt: "1TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "实破"
+  0:
+    chinese: "废品"
+    color: "#BE8588"
+    perProvider:
+      MEG:
+        icon: "[M]"
+        prompt: "D"
+      BNTG:
+        icon: "[B]"
+        prompt: "0TRM"
+      UEC:
+        icon: "[U]"
+        prompt: "绽破"

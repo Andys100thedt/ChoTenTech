@@ -20,6 +20,8 @@ import org.bukkit.generator.ChunkGenerator.ChunkData
 import kotlin.math.abs
 
 internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
+    private data class StairwellStep(val segment: Int, val y: Int, val facing: BlockFace?)
+
     private val baseX = chunkX * 16
     private val baseZ = chunkZ * 16
     private val layout = Level2Layout(seed)
@@ -126,33 +128,12 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
         if (startY < endY) data.setRegion(x, startY, z, x + 1, endY, z + 1, Material.DEEPSLATE)
     }
 
-    private fun applyStairwells(data: ChunkData) {
-        // Clear every interior cell first. This two-pass order is important when a
-        // flight crosses a floor at y=14 or y=28: later cells must not erase a stair
-        // that was already placed by another part of the same shaft.
-        for (x in 0..15) for (z in 0..15) {
-            val stairwell = layout.stairwellAt(baseX + x, baseZ + z) ?: continue
-            val dx = baseX + x - stairwell.anchorX
-            val dz = baseZ + z - stairwell.anchorZ
-            if (abs(dx) <= Level2Layout.STAIRWELL_RADIUS - 1 && abs(dz) <= Level2Layout.STAIRWELL_RADIUS - 1) {
-                for (y in 0..TOP_FLOOR_Y) data.setBlock(x, y, z, Material.AIR)
-            }
-        }
-
+    internal fun applyStairwells(data: ChunkData) {
         for (x in 0..15) for (z in 0..15) {
             val stairwell = layout.stairwellAt(baseX + x, baseZ + z) ?: continue
             val dx = baseX + x - stairwell.anchorX
             val dz = baseZ + z - stairwell.anchorZ
             buildStairwellCell(data, x, z, dx, dz, stairwell)
-        }
-
-        // Railings are a separate pass so support blocks from a neighbouring step
-        // cannot overwrite a guard rail at a chunk boundary.
-        for (x in 0..15) for (z in 0..15) {
-            val stairwell = layout.stairwellAt(baseX + x, baseZ + z) ?: continue
-            val dx = baseX + x - stairwell.anchorX
-            val dz = baseZ + z - stairwell.anchorZ
-            addStairwellRailings(data, x, z, dx, dz, stairwell)
         }
     }
 
@@ -182,59 +163,30 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
                     data.setBlock(x, lightY, z, Material.SEA_LANTERN)
                 }
             }
+            return
         }
 
-        if (abs(dx) > Level2Layout.STAIRWELL_RADIUS - 1 || abs(dz) > Level2Layout.STAIRWELL_RADIUS - 1) return
-        for (segment in 0 until LEVEL_COUNT - 1) {
-            val path = stairPath(segment, stairwell.style)
-            path.forEachIndexed { index, point ->
-                if (point.first != dx || point.second != dz) return@forEachIndexed
-                val floorY = levelFloorY(segment)
-                val y = floorY + index
-                val support = stairSupport(segment)
-                for (supportY in floorY until y) data.setBlock(x, supportY, z, support)
-                if (index in stairLandingIndices(segment)) {
-                    data.setBlock(x, y, z, stairLanding(segment))
-                } else {
-                    val face = stairFacing(path, index)
-                    data.setBlock(x, y, z, stairBlock(segment, stairwell.style, face))
-                }
+        for (y in 0..TOP_FLOOR_Y) data.setBlock(x, y, z, Material.AIR)
+        val shaft = stairwellSteps[stairwell.style]
+        val steps = shaft[dx to dz].orEmpty()
+        for ((index, step) in steps.withIndex()) {
+            val floorY = levelFloorY(step.segment)
+            val supportStart = steps.getOrNull(index - 1)?.let { maxOf(floorY, it.y + 3) } ?: floorY
+            for (y in supportStart until step.y) data.setBlock(x, y, z, stairSupport(step.segment))
+            if (step.facing == null) {
+                data.setBlock(x, step.y, z, stairLanding(step.segment))
+            } else {
+                data.setBlock(x, step.y, z, stairBlock(step.segment, stairwell.style, step.facing))
             }
         }
-    }
 
-    private fun addStairwellRailings(
-        data: ChunkData,
-        x: Int,
-        z: Int,
-        dx: Int,
-        dz: Int,
-        stairwell: Level2Stairwell,
-    ) {
-        if (abs(dx) > Level2Layout.STAIRWELL_RADIUS - 1 || abs(dz) > Level2Layout.STAIRWELL_RADIUS - 1) return
-        for (segment in 0 until LEVEL_COUNT - 1) {
-            val path = stairPath(segment, stairwell.style)
-            path.forEachIndexed { index, point ->
-                val face = stairFacing(path, index)
-                val side = when (face) {
-                    BlockFace.NORTH -> listOf(BlockFace.EAST, BlockFace.WEST)
-                    BlockFace.EAST -> listOf(BlockFace.SOUTH, BlockFace.NORTH)
-                    BlockFace.SOUTH -> listOf(BlockFace.WEST, BlockFace.EAST)
-                    BlockFace.WEST -> listOf(BlockFace.NORTH, BlockFace.SOUTH)
-                    else -> emptyList()
-                }
-                val railY = levelFloorY(segment) + index + 1
-                for (railFace in side) {
-                    if (point.first + railFace.modX != dx || point.second + railFace.modZ != dz) continue
-                    val doorwayLevel = when {
-                        railY < levelFloorY(1) -> 0
-                        railY < levelFloorY(2) -> 1
-                        else -> 2
-                    }
-                    if (stairwellDoorway(doorwayLevel, dx, dz, stairwell.style)) continue
-                    if (data.getType(x, railY, z) == Material.AIR) {
-                        data.setBlock(x, railY, z, Material.IRON_BARS)
-                    }
+        // Guard drops beside stairs and on every exposed side of a landing.
+        // Keep two air blocks over every tread, including treads in the other flight.
+        for (face in directions) {
+            for (step in shaft[dx + face.modX to dz + face.modZ].orEmpty()) {
+                val railY = step.y + 1
+                if (steps.none { railY in it.y..it.y + 2 } && data.getType(x, railY, z) == Material.AIR) {
+                    data.setBlock(x, railY, z, Material.IRON_BARS)
                 }
             }
         }
@@ -246,44 +198,7 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
             1 -> 3 to -2
             else -> -1 to 3
         }
-        var rotatedX = base.first
-        var rotatedZ = base.second
-        repeat(style and 3) {
-            val oldX = rotatedX
-            rotatedX = -rotatedZ
-            rotatedZ = oldX
-        }
-        return dx == rotatedX && dz == rotatedZ
-    }
-
-    private fun stairPath(segment: Int, style: Int): List<Pair<Int, Int>> {
-        val base = if (segment == 0) FIRST_FLIGHT else SECOND_FLIGHT
-        val rotation = style and 3
-        return base.map { point -> rotate(point, rotation) }
-    }
-
-    private fun rotate(point: Pair<Int, Int>, turns: Int): Pair<Int, Int> {
-        var x = point.first
-        var z = point.second
-        repeat(turns and 3) {
-            val oldX = x
-            x = -z
-            z = oldX
-        }
-        return x to z
-    }
-
-    private fun stairFacing(path: List<Pair<Int, Int>>, index: Int): BlockFace {
-        val point = path[index]
-        val next = if (index + 1 < path.size) path[index + 1] else path[index - 1]
-        val dx = if (index + 1 < path.size) next.first - point.first else point.first - next.first
-        val dz = if (index + 1 < path.size) next.second - point.second else point.second - next.second
-        return when {
-            dx > 0 -> BlockFace.EAST
-            dx < 0 -> BlockFace.WEST
-            dz > 0 -> BlockFace.SOUTH
-            else -> BlockFace.NORTH
-        }
+        return (dx to dz) == rotate(base, style)
     }
 
     private fun stairBlock(segment: Int, style: Int, face: BlockFace): BlockData {
@@ -298,15 +213,6 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
                 shape = Stairs.Shape.STRAIGHT
             }
         }
-    }
-
-    private fun stairLandingIndices(segment: Int): Set<Int> = when (segment) {
-        // The first flight ends on the middle floor. A full landing here
-        // removes the diagonal step-to-step edge before the next flight.
-        0 -> setOf(4, 9, FIRST_FLIGHT.lastIndex)
-        // Keep every turn and the top exit on a flat, full-block platform.
-        // Index zero remains a stair so the middle landing rises smoothly.
-        else -> setOf(1, 5, 10, SECOND_FLIGHT.lastIndex)
     }
 
     private fun stairLanding(segment: Int): Material = when (segment) {
@@ -752,17 +658,59 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
         }
 
         private val FIRST_FLIGHT = listOf(
-            -2 to 0, -1 to 0, 0 to 0, 1 to 0, 2 to 0,
-            2 to -1, 1 to -1, 0 to -1, -1 to -1, -2 to -1,
-            -2 to -2, -1 to -2, 0 to -2, 1 to -2, 2 to -2,
+            -2 to 0, -1 to 0, 0 to 0,
+            0 to -1, -1 to -1, -2 to -1,
+            -2 to -2, -1 to -2, 0 to -2, 1 to -2,
+            1 to -1, 1 to 0, 1 to 1,
+            0 to 1, -1 to 1, -2 to 1,
+            -2 to 2, -1 to 2, 0 to 2, 1 to 2, 2 to 2,
+            2 to 1, 2 to 0, 2 to -1, 2 to -2,
         )
         private val SECOND_FLIGHT = listOf(
-            2 to -1, 2 to 0, 1 to 0, 0 to 0, -1 to 0, -2 to 0,
+            2 to -2, 1 to -2, 0 to -2, -1 to -2, -2 to -2,
+            -2 to -1, -1 to -1, 0 to -1, 1 to -1, 2 to -1,
+            2 to 0, 1 to 0, 0 to 0, -1 to 0, -2 to 0,
             -2 to 1, -1 to 1, 0 to 1, 1 to 1, 2 to 1,
             2 to 2, 1 to 2, 0 to 2, -1 to 2,
         )
 
         private val directions = listOf(BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST)
+        private val stairwellSteps = Array(3) { style ->
+            buildList {
+                addAll(stairFlight(FIRST_FLIGHT, 0, style))
+                // Both flights use the same deck-height landing at the middle door.
+                addAll(stairFlight(SECOND_FLIGHT, 1, style).drop(1))
+            }.groupBy({ it.first }, { it.second })
+        }
+
+        private fun stairFlight(path: List<Pair<Int, Int>>, segment: Int, style: Int): List<Pair<Pair<Int, Int>, StairwellStep>> {
+            val rotated = path.map { rotate(it, style) }
+            var y = segment * LEVEL_SPACING
+            return rotated.mapIndexed { index, point ->
+                val previous = rotated.getOrNull(index - 1)
+                val next = rotated.getOrNull(index + 1)
+                val facing = if (previous != null && next != null &&
+                    next.first - point.first == point.first - previous.first &&
+                    next.second - point.second == point.second - previous.second
+                ) {
+                    y++
+                    directions.first { it.modX == next.first - point.first && it.modZ == next.second - point.second }
+                } else null
+                point to StairwellStep(segment, y, facing)
+            }
+        }
+
+        private fun rotate(point: Pair<Int, Int>, turns: Int): Pair<Int, Int> {
+            var x = point.first
+            var z = point.second
+            repeat(turns and 3) {
+                val oldX = x
+                x = -z
+                z = oldX
+            }
+            return x to z
+        }
+
         private val clayRubble = listOf(Material.MUD_BRICK_SLAB, Material.COARSE_DIRT, Material.GRAVEL, Material.DRIPSTONE_BLOCK)
         private val dustScrap = listOf(Material.COPPER_GRATE, Material.DEEPSLATE_TILES, Material.CRACKED_STONE_BRICKS)
         private val levelOnePalettes = mapOf(

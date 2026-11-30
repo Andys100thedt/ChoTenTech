@@ -2,6 +2,8 @@ package io.github.zzzyyylllty.chotentech.feature.gun
 
 import io.github.zzzyyylllty.chotentech.util.devLog
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmPlainUtil
+import io.github.zzzyyylllty.chotentech.feature.gun.item.appendEquipmentLore
+import io.github.zzzyyylllty.chotentech.feature.gun.item.magazineCapacityLore
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import io.papermc.paper.dialog.Dialog
 import io.papermc.paper.registry.data.dialog.ActionButton
@@ -100,7 +102,7 @@ private object MagDialogImpl {
         val title = mmUtil.deserialize(
             "<gold>弹匣操作</gold> <#6E7A8C>·</#6E7A8C> <#F2F5FA>${displayName(player, mag)}</#F2F5FA>",
         )
-        val bodies = buildBodies(player, held, mag, ammo, capacity, matchingAmmo, matchingCount)
+        val bodies = buildBodies(player, held, mag, capacity, matchingAmmo, matchingCount)
         val buttons = buildButtons(
             player = player,
             mag = mag,
@@ -109,7 +111,6 @@ private object MagDialogImpl {
             notFull = notFull,
             matchingAmmo = matchingAmmo,
             matchingCount = matchingCount,
-            ammoCount = ammo.size,
             capacity = capacity,
         )
         val exit = ActionButton.builder(mmUtil.deserialize("<#E08A98>关闭</#E08A98>"))
@@ -148,7 +149,6 @@ private object MagDialogImpl {
         player: Player,
         held: ItemStack,
         mag: MagData,
-        ammo: List<String>,
         capacity: Int,
         matchingAmmo: String?,
         matchingCount: Int,
@@ -157,19 +157,20 @@ private object MagDialogImpl {
         try {
             val preview = held.clone()
             preview.amount = 1
+            preview.appendEquipmentLore(listOf(magazineCapacityLore(capacity)))
             bodies += DialogBody.item(preview, null, true, true, 16, 16)
         } catch (_: Throwable) {
             // 物品渲染失败不能连累整个菜单
         }
         bodies += DialogBody.plainMessage(
-            mmUtil.deserialize(statusText(player, mag, ammo, capacity, matchingAmmo, matchingCount)),
+            mmUtil.deserialize(statusText(player, mag, capacity, matchingAmmo, matchingCount)),
             BODY_WIDTH,
         )
         val snapshot = GunAction.snapshot(player)
         val footer = if (snapshot != null) {
             "<#8FD4A6>进行中：</#8FD4A6><#EFDF8F>${snapshot.type.label} ${snapshot.percent}%</#EFDF8F>"
         } else {
-            "<#6E7A8C>点按钮装填 / 退弹，每次操作结束后数字会自动刷新</#6E7A8C>"
+            "<#6E7A8C>点按钮装填或退弹</#6E7A8C>"
         }
         bodies += DialogBody.plainMessage(mmUtil.deserialize(footer), BODY_WIDTH)
         return bodies
@@ -178,29 +179,13 @@ private object MagDialogImpl {
     private fun statusText(
         player: Player,
         mag: MagData,
-        ammo: List<String>,
         capacity: Int,
         matchingAmmo: String?,
         matchingCount: Int,
     ): String {
-        val ratio = MagazineCore.percent(ammo, capacity)
         val lines = mutableListOf<String>()
         lines += "<#A9B4C3>口径 <#F2F5FA>${mag.caliber}"
-        lines += "<#A9B4C3>装填 <#F2F5FA>${ammo.size}<#6E7A8C>/</#6E7A8C><#F2F5FA>$capacity" +
-            "</#F2F5FA> <#6E7A8C>(${(ratio * 100.0).toInt()}%)"
-        lines += "<#A9B4C3>档位 ${MagazineCore.fillText(ratio)}"
-        if (ammo.isEmpty()) {
-            lines += "<#A9B4C3>弹种 <#6E7A8C>无"
-        } else {
-            val kinds = ammo.groupingBy { it }.eachCount().entries
-                .sortedByDescending { it.value }
-                .take(5)
-            for ((index, entry) in kinds.withIndex()) {
-                val prefix = if (index == 0) "<#A9B4C3>弹种 " else "<#A9B4C3>     "
-                lines += "$prefix<#F2F5FA>${entry.key}</#F2F5FA> <#6E7A8C>×</#6E7A8C><#F2F5FA>${entry.value}</#F2F5FA>"
-            }
-            if (kinds.size >= 5) lines += "<#6E7A8C>    ……（最多显示 5 条）"
-        }
+        lines += magazineCapacityLore(capacity)
         lines += "<#A9B4C3>匹配子弹 <#EFDF8F>${matchingAmmo ?: "无"} <#A9B4C3>×<#EFDF8F>$matchingCount"
         lines += "<#A9B4C3>快速换弹 " + if (mag.allowFastReload) {
             "<#8FD4A6>允许"
@@ -222,7 +207,6 @@ private object MagDialogImpl {
         notFull: Boolean,
         matchingAmmo: String?,
         matchingCount: Int,
-        ammoCount: Int,
         capacity: Int,
     ): List<ActionButton> {
         val buttons = mutableListOf<ActionButton>()
@@ -286,7 +270,7 @@ private object MagDialogImpl {
         buttons += button(
             label = "检视弹匣",
             enabled = true,
-            enabledTip = "当前 <#F2F5FA>$ammoCount<#6E7A8C>/</#6E7A8C><#F2F5FA>$capacity</#F2F5FA><br>" +
+            enabledTip = magazineCapacityLore(capacity) + "<br>" +
                 "检视耗时 ${GunMenu.num(mag.ammoInspectionTime.takeIf { it > 0.0 } ?: 2.0)}s，读数可能有一档误差",
             disabledTip = "",
             player = player,

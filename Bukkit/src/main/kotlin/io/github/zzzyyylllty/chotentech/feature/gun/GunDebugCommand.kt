@@ -3,6 +3,7 @@
 import io.github.zzzyyylllty.chotentech.command.createModernHelper
 import io.github.zzzyyylllty.chotentech.data.HandStamina
 import io.github.zzzyyylllty.chotentech.data.getData
+import io.github.zzzyyylllty.chotentech.feature.gun.item.AddonItems
 import io.github.zzzyyylllty.chotentech.feature.gun.item.GunItemProcessors
 import io.github.zzzyyylllty.chotentech.player.sendComponent
 import io.github.zzzyyylllty.sertraline.Sertraline
@@ -35,7 +36,7 @@ import java.util.Locale
  * | 子命令 | 作用 |
  * |---|---|
  * | `/ctt gun info [id]` | 注册表概览 / 单个 ID 的解析结果 |
- * | `/ctt gun give <id> [n]` | 用 Sertraline 构建物品 |
+ * | `/ctt gun give <id> [n] [level]` | 用 Sertraline 构建物品 |
  * | `/ctt gun fill <ammo> [n]` | 往手持枪械的 `magAmmo` 压弹（调试） |
  * | `/ctt gun state` | 打印手持枪械的 NBT + 运行时状态 |
  * | `/ctt gun reload` | 跳过读条瞬间完成一次标准换弹 |
@@ -83,7 +84,7 @@ object GunDebugCommand {
      * `/ctt gun processors` → 打印段落处理器的实际注册状态（排障用）。
      *
      * 「物品没有名称/描述/模型」几乎总是这一段出了问题，所以把它做成可直接查看的一行：
-     * - 外部登记表里有没有我们那 6 个段落；
+     * - 外部登记表里有没有全部枪械物品段落；
      * - Sertraline 的 live 处理器表里有没有同名条目（决定 `processItem` 会不会真的调用）；
      * - 现场 build 一次示例枪，报告名称/描述/模型到底有没有落上去。
      */
@@ -122,7 +123,7 @@ object GunDebugCommand {
         appendLine("<#A9B4C3>枪械菜单 <#F2F5FA>$menuKind")
         val missing = GunItemProcessors.segmentNames().filter { it !in live }
         if (missing.isEmpty()) {
-            appendLine("<#8FD4A6>✓ 6 个段落全部挂在 live 表上")
+            appendLine("<#8FD4A6>✓ 所有枪械物品段落均已注册")
         } else {
             appendLine("<#E08A98>✗ 未挂上 live 表的段落（名称/描述/模型不会生效）: $missing")
         }
@@ -131,7 +132,7 @@ object GunDebugCommand {
     }
 
     /**
-     * `/ctt gun give <sertraline_id> [amount]` → 用 Sertraline 构建物品发给执行者。
+     * `/ctt gun give <sertraline_id> [amount] [level]` → 配件省略等级时按权重随机。
      */
     @CommandBody(permission = PERMISSION)
     val give = subCommand {
@@ -144,6 +145,18 @@ object GunDebugCommand {
                     giveItem(sender, context["sertraline_id"], context["amount"].toIntOrNull() ?: -1)
                 }
                 suggestion<CommandSender> { _, _ -> listOf("1", "8", "16", "32", "64") }
+                dynamic("level") {
+                    execute<CommandSender> { sender, context, _ ->
+                        giveItem(
+                            sender, context["sertraline_id"], context["amount"].toIntOrNull() ?: -1,
+                            context["level"].toIntOrNull() ?: -1,
+                        )
+                    }
+                    suggestion<CommandSender> { _, context ->
+                        if (GunRegistry.addon(context["sertraline_id"]) == null) emptyList()
+                        else ADDON_LEVELS.map(Int::toString)
+                    }
+                }
             }
             suggestion<CommandSender> { _, _ -> GunRegistry.allIds() }
         }
@@ -483,7 +496,7 @@ object GunDebugCommand {
 
     // ==================== 发物品 ====================
 
-    private fun giveItem(sender: CommandSender, id: String, amount: Int) {
+    private fun giveItem(sender: CommandSender, id: String, amount: Int, level: Int? = null) {
         val player = sender as? Player
         if (player == null) {
             sender.sendComponent("<#E08A98>该指令只能由玩家执行（需要把物品放进你的背包）")
@@ -494,14 +507,23 @@ object GunDebugCommand {
             return
         }
         val count = amount.coerceAtMost(36 * 64)
+        val isAddon = GunRegistry.addon(id) != null
+        if (level != null && (!isAddon || level !in ADDON_LEVELS)) {
+            sender.sendComponent(
+                if (isAddon) "<#E08A98>配件等级必须为 0 到 10 的整数"
+                else "<#E08A98>只有配件可以指定等级",
+            )
+            return
+        }
 
-        val item = try {
-            Sertraline.api().buildItem(id, player, amount = count)
+        val items = try {
+            if (isAddon) List(count) { AddonItems.build(id, player, level) }
+            else listOf(Sertraline.api().buildItem(id, player, amount = count))
         } catch (e: Exception) {
             sender.sendComponent("<#E08A98>构建物品失败: ${e.message}")
             return
         }
-        if (item == null) {
+        if (items.any { it == null }) {
             sender.sendComponent(
                 "<#E08A98>未能构建物品 <#EFDF8F>$id <#A9B4C3>" +
                     "（Sertraline 里没有这个 ID，或该物品构建失败）"
@@ -511,7 +533,7 @@ object GunDebugCommand {
 
         // 构建后立刻核对「名称 / 描述」有没有真的落上去：没落上就说明段落处理器没生效，
         // 当场把原因写在聊天栏，而不是等玩家发现物品是「一堆白板」再来问。
-        val report = GunItemProcessors.probeBuilt(item)
+        val report = GunItemProcessors.probeBuilt(checkNotNull(items.first()))
         if (report != null) {
             sender.sendComponent("<#E08A98>⚠ $id 的段落处理器似乎没生效：$report")
             sender.sendComponent(
@@ -520,7 +542,7 @@ object GunDebugCommand {
             )
         }
 
-        val leftover = player.inventory.addItem(item)
+        val leftover = player.inventory.addItem(*items.filterNotNull().toTypedArray())
         for (rest in leftover.values) {
             player.world.dropItemNaturally(player.location, rest)
         }
@@ -535,7 +557,8 @@ object GunDebugCommand {
         }
         sender.sendComponent(
             "<#8FD4A6>已给予 <#EFDF8F>$count<#A9B4C3> 个 <#EFDF8F>$id " +
-                "<#A9B4C3>($typeName)" + if (leftover.isNotEmpty()) " <#A9B4C3>（背包已满，多余掉落在地上）" else ""
+            "<#A9B4C3>($typeName${level?.let { "，等级 $it" }.orEmpty()})" +
+                if (leftover.isNotEmpty()) " <#A9B4C3>（背包已满，多余掉落在地上）" else ""
         )
     }
 

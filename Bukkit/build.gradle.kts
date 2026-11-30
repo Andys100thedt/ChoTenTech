@@ -198,6 +198,8 @@ dependencies {
     compileOnly("org.tabooproject.fluxon:core:1.5.4")
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.2")
+    // Paper's Server interface exposes BaseComponent when the stairwell tests proxy it.
+    testRuntimeOnly("net.md-5:bungeecord-chat:1.21-R0.2-deprecated+build.21") { isTransitive = false }
 }
 
 configurations.named("testRuntimeClasspath") {

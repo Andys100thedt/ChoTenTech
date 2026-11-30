@@ -31,10 +31,12 @@ private var nextRoundAt = 0L
 
 @Awake(LifeCycle.ACTIVE)
 fun autosave() {
-    // PDC access and serialization stay on the server thread, with a strict per-tick budget.
-    autosaveTask = submit(period = 1) {
-        val attempted = DataManager.flushDirtyChunks(CHUNKS_PER_TICK)
-        if (attempted > 0) devLog("[CHUNK] 本 tick 尝试保存 $attempted 个脏区块")
+    if (DataManager.CHUNK_PDC_ENABLED) {
+        // PDC access and serialization stay on the server thread, with a strict per-tick budget.
+        autosaveTask = submit(period = 1) {
+            val attempted = DataManager.flushDirtyChunks(CHUNKS_PER_TICK)
+            if (attempted > 0) devLog("[CHUNK] 本 tick 尝试保存 $attempted 个脏区块")
+        }
     }
 
     // 主线程执行:saveAll 会读取背包/位置并写库,不在异步线程操作;

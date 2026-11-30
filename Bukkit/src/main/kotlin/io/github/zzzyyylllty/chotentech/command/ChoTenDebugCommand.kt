@@ -121,6 +121,11 @@ object ChoTenDebugCommand {
                                     return@execute
                                 }
 
+                                if (!DataManager.CHUNK_PDC_ENABLED) {
+                                    sender.sendComponent("<#E08A98>区块 PDC 系统已暂停。")
+                                    return@execute
+                                }
+
                                 val mode = context["mode"].toString().uppercase()
                                 if (mode != "CLEAR" && mode != "LOG_UNBREAK") {
                                     sender.sendComponent("<#E08A98>未知模式：$mode（可用 CLEAR、LOG_UNBREAK）")
