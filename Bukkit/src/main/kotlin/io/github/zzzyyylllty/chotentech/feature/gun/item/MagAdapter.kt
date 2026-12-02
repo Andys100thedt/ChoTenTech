@@ -7,6 +7,7 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import taboolib.module.nms.getItemTag
 import taboolib.module.nms.setItemTag
+import java.util.UUID
 
 /**
  * mag 段落处理器：把弹匣段写进物品 NBT `sertraline_data.mag`。
@@ -23,7 +24,7 @@ import taboolib.module.nms.setItemTag
  * ```
  *
  * 本段不属于任何模块的 `data`，只能从 [AbstractSItem.config] 读取原始 YAML。
- * 只写运行时真正需要的两个键（`v` 与 `ammo`）：其余字段留给运行时按配置读取，
+ * 只写运行时真正需要的键（`v`、`ammo`、`instanceId`）：其余字段留给运行时按配置读取，
  * 避免 rebuild 时把玩家状态（已装填的子弹）覆盖掉。
  */
 fun magAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): ItemStack {
@@ -69,13 +70,21 @@ fun magAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): ItemStac
     if (magTag["ammo"] == null) {
         magTag["ammo"] = emptyList<String>()
     }
+    // 构建时就写入实例身份：两只新弹匣 NBT 不同，天然不会叠成一堆。
+    // 不能只靠下面的 setMaxStackSize(1)：那是 1.20.5+ 的 API，反射失败时弹匣就能叠堆，
+    // 而叠堆弹匣在压弹 / 换弹时会整堆被改写或删除（复制 / 吞物）。已有身份时保留（rebuild 不换身份）。
+    if (magTag["instanceId"]?.asString()?.trim().isNullOrEmpty()) {
+        magTag["instanceId"] = UUID.randomUUID().toString()
+    }
 
     dataTag["mag"] = magTag
     tag["sertraline_data"] = dataTag
     var result = item.setItemTag(tag, true)
 
     // ── 物品本体：弹匣不可堆叠（只改最大堆叠，amount 保持原样） ────────────────
-    result.applyMaxStackSize(1, "mag")
+    if (!result.applyMaxStackSize(1, "mag")) {
+        devLog("mag: max stack size could not be forced to 1, relying on per-item instanceId to prevent stacking.")
+    }
     GunConfigParser.parseMag(sItem.key, map)?.let {
         result.appendEquipmentLore(listOf(magazineCapacityLore(it.capacity)))
     }

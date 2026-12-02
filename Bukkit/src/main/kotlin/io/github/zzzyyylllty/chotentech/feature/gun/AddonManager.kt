@@ -4,6 +4,7 @@ import io.github.zzzyyylllty.chotentech.feature.gun.item.AddonItems
 import io.github.zzzyyylllty.chotentech.util.devLog
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import taboolib.common.platform.function.warning
 import taboolib.module.nms.ItemTag
 import taboolib.module.nms.ItemTagType
 import taboolib.module.nms.getItemTag
@@ -13,6 +14,21 @@ data class InstalledAddon(val id: String, val level: Int)
 
 object AddonManager {
     private const val ROOT = "sertraline_data.gun"
+
+    /**
+     * 已知配件槽位（与 [ModMenu.SLOT_POSITIONS] 的 5 个固定格一一对应）。
+     * 配置解析时 `addonSlots` / `addon.slot` 不在这里的一律正式告警。
+     */
+    val KNOWN_SLOTS: List<String> = listOf("MUZZLE", "SIGHT", "GRIP", "MAGWELL", "STOCK")
+
+    /** [effectiveAttributes] 真正会汇总的 9 个属性键；配件 `attributes` 里其它键解析时告警并忽略。 */
+    val ATTRIBUTE_KEYS: List<String> = listOf(
+        "machineEfficiency", "accuracy", "bulletSpeed", "fireRate", "barrelLength",
+        "range", "recoilV", "recoilH", "durability",
+    )
+
+    /** 任意枪型的通配写法（`gunType: ["*"]`），与 [GunRegistry] 的引用校验保持一致。 */
+    const val ANY_GUN_TYPE = "*"
 
     fun readAddons(held: ItemStack): MutableMap<String, InstalledAddon> {
         val result = linkedMapOf<String, InstalledAddon>()
@@ -54,8 +70,36 @@ object AddonManager {
         }
     }
 
+    /** 已安装且定义仍存在的配件；定义已删除 / 改名的条目被忽略（见 [staleAddons]）。 */
     fun installed(held: ItemStack): List<AddonData> =
         readAddons(held).values.mapNotNull { GunRegistry.addon(it.id)?.atLevel(it.level) }
+
+    /**
+     * 「失效配件」：NBT 里记录了，但注册表里已找不到定义（配件被删除或改名）。
+     *
+     * 计算属性时这些条目被忽略；改装菜单会把它们显示为失效并允许强制卸下（不返还物品），
+     * 否则槽位会被永久占住（安装要求槽位为空，卸下又要先构建返还物）。
+     */
+    fun staleAddons(held: ItemStack): Map<String, InstalledAddon> =
+        readAddons(held).filterValues { GunRegistry.addon(it.id) == null }
+
+    /**
+     * 强制卸下 [slot] 上的失效配件：只删 NBT，不返还物品，并输出正式 warning 留痕。
+     *
+     * 仅当该槽位确实是失效配件时生效；定义仍存在的配件必须走正常卸下流程（会返还物品）。
+     */
+    fun forceRemoveStale(player: Player, held: ItemStack, slot: String): Boolean {
+        val key = slot.uppercase()
+        val entry = readAddons(held)[key] ?: return false
+        if (GunRegistry.addon(entry.id) != null) return false
+        if (!uninstall(player, held, key)) return false
+        // 审计留痕：不走去重，每次强制卸下都要记录
+        warning(
+            "[Gun] 玩家 ${player.name} 强制卸下失效配件: 枪=${GunRegistry.gunOf(held)?.id} 槽位=$key " +
+                "配件=${entry.id}(等级 ${entry.level})，定义已不存在，未返还物品"
+        )
+        return true
+    }
 
     /** 校验并安装；slot 是玩家背包原始槽位。先写 NBT 成功，再消耗一个物品。 */
     fun install(player: Player, held: ItemStack, addonItem: ItemStack, slot: Int): Boolean {
@@ -127,7 +171,8 @@ object AddonManager {
 
     fun compatible(gun: GunData, addon: AddonData, slot: String = addon.slot): Boolean =
         gun.addonSlots.any { it.equals(slot, true) } && addon.slot.equals(slot, true) &&
-            (addon.gunType.isEmpty() || addon.gunType.any { it.equals(gun.gunType, true) }) &&
+            (addon.gunType.isEmpty() ||
+                addon.gunType.any { it == ANY_GUN_TYPE || it.equals(gun.gunType, true) }) &&
             (addon.caliber == null || addon.caliber.equals(gun.caliber, true))
 
     /**

@@ -3,7 +3,9 @@ package io.github.zzzyyylllty.chotentech.feature.gun
 import io.github.zzzyyylllty.chotentech.util.devLog
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
+import org.bukkit.Material
 import org.bukkit.Particle
+import org.bukkit.Tag
 import org.bukkit.World
 import org.bukkit.block.Block
 import org.bukkit.entity.Entity
@@ -21,9 +23,12 @@ import kotlin.math.ceil
  * - [pos] 当前位置（世界坐标，每次子步推进）
  * - [velocity] 速度（格 / tick）
  * - [traveled] 已飞行距离（格），伤害衰减与射程判定都用它
- * - [pierceLeft] 剩余可穿透次数（打穿方块或用掉一次实体命中都消耗 1，归零回收）
+ * - [entityPierceLeft] 剩余可命中实体次数（每命中一个实体消耗 1，归零回收）
+ * - [blockPierceLeft] 剩余可打穿薄方块次数（每打穿一块消耗 1；归零后遇到下一块方块即停下，
+ *   但**不会**因为刚打穿最后一块就立刻回收 —— 穿过玻璃板后仍能命中后面的目标）
  * - [speedLoss] / [damageLoss] 每次穿透的速度/伤害损失比例（穿透配置的快照）
  * - [damage]**（P1 追加）** 当前伤害基数，穿透时按 [damageLoss] 衰减，命中时交给 [GunDamage]
+ * - [shotId] 所属的「一次开火」编号（霰弹的 N 颗弹丸共享）；[GunDamage] 用它做无敌帧放行与护甲缓存
  */
 data class Bullet(
     var pos: Location,
@@ -32,10 +37,12 @@ data class Bullet(
     val ammo: AmmoData,
     val gun: GunData,
     val owner: UUID,
-    var pierceLeft: Int,
+    var entityPierceLeft: Int,
+    var blockPierceLeft: Int,
     val speedLoss: Double,
     val damageLoss: Double,
     var damage: Double,
+    val shotId: Long = 0L,
     /** 同一发子弹对同一实体只结算一次，即使穿透后仍停留在其碰撞箱内。 */
     val hitEntityIds: MutableSet<UUID> = mutableSetOf(),
 )
@@ -45,11 +52,12 @@ data class Bullet(
  *
  * 每 tick 由 [GunStateManager] 的全局 1 tick 循环调用一次 [tick]：
  * 1. `v.y -= gravity`，`v *= drag`
- * 2. `steps = ceil(|v| / sub-step).coerceAtMost(max-sub-steps)`，每子步推进 `|v| / steps`
- * 3. 子步内做**方块**检测（`rayTraceBlocks` + 碰撞箱 AABB 求厚度）
- * 4. 整 tick 位移上做**一次**实体检测（`getNearbyEntities` + 射线-AABB）
- *    —— 计划原文写的是「每子步查实体」，这里合并成整段一次：
- *    更准（连续线段判定不会漏掉高速子弹），也避免每 tick 每发子弹查 8 次实体表
+ * 2. 本 tick 的整段位移上做**一次**实体检测（`getNearbyEntities` + 射线-AABB），
+ *    得到按穿入距离排好序的全部候选 —— 连续线段判定不会漏掉高速子弹，
+ *    也避免每 tick 每发子弹查 8 次实体表
+ * 3. `steps = ceil(|位移| / sub-step).coerceAtMost(max-sub-steps)`，按子步做**方块**检测
+ *    （`rayTraceBlocks` + 碰撞箱 AABB 求厚度）；每个子步先结算落在方块之前的实体命中
+ * 4. 打穿方块后本 tick 停在方块背面，下一 tick 从新位置重新做实体检测
  * 5. 每 tick 在当前位置打 1 个曳光粒子
  *
  * 线程：全部在主线程（由 GunStateManager 保证）。
@@ -80,21 +88,21 @@ object GunBallistics {
     var blockHits: Long = 0L
         private set
 
+    /**
+     * 枪械系统自己的 tick 计数（每次 [tick] 自增 1）。
+     *
+     * 射速闸门 / 热成像扫描节拍 / 开火级缓存都用它，**不用 `world.fullTime`**：
+     * `/tick freeze` 会冻住世界时间，但调度器任务照常运行，这个计数照样前进。
+     */
+    @Volatile
+    var currentTick: Long = 0L
+        private set
+
     /** 实体扫描盒在弹道线段外统一外扩的格数（子弹有半径，命中判定要比线段宽一点）。 */
     private const val ENTITY_BOX_MARGIN = 0.4
 
-
-    private val bullets = ArrayList<Bullet>()
-
-    /**
-     * 允许被子弹打穿的「薄材质」名单，用 `name.contains` 判断以省掉长枚举列表。
-     * 真正的判定还要叠加厚度与硬度（见 `gun-mechanism.yml` 的 `penetration` 段）。
-     */
-    private val PENETRABLE_KEYWORDS = listOf(
-        "GLASS", "GLASS_PANE", "IRON_BARS", "LEAVES", "DOOR", "TRAPDOOR",
-        "FENCE", "CARPET", "SNOW", "WEB", "VINE", "LADDER", "SIGN", "TORCH",
-        "BUTTON", "LEVER", "FLOWER", "GRASS", "SAPLING", "CANDLE", "RAIL",
-    )
+    /** 飞行中的子弹（队头最早）；超上限时从队头 O(1) 回收。 */
+    private val bullets = ArrayDeque<Bullet>()
 
     /** 当前飞行中的子弹数量（调试用）。 */
     fun size(): Int = bullets.size
@@ -105,7 +113,9 @@ object GunBallistics {
      * @param player 射手（用于排除自身命中 + 伤害归属）
      * @param origin 出膛点（世界坐标）
      * @param direction 单位方向向量
-     * @param distance 已经飞过的距离（多弹丸武器可以预置，P1 恒为 0）
+     * @param distance 已经飞过的距离（多弹丸武器可以预置，默认 0）
+     * @param speedMultiplier 速度倍率（1.0 = 原始弹速；耐久磨损让弹速变慢，由 [GunShoot] 算好传入）
+     * @param shotId 所属的「一次开火」编号（同一次开火的弹丸共享；0 = 不属于任何开火）
      */
     fun spawn(
         player: Player,
@@ -114,26 +124,8 @@ object GunBallistics {
         ammo: AmmoData,
         gun: GunData,
         distance: Double = 0.0,
-    ) {
-        spawn(player, origin, direction, ammo, gun, distance, 1.0)
-    }
-
-    /**
-     * 生成一发子弹，并额外乘一个**弹速倍率**（P3：耐久磨损让弹速变慢）。
-     *
-     * 单独开一个重载而不是给 [spawn] 加默认参数，是为了不改动 P1 已定的公开签名：
-     * 旧调用点（6 参）行为完全不变，P3 的开火路径走这个 7 参版本。
-     *
-     * @param speedMultiplier 速度倍率（1.0 = 原始弹速，`0.85 + 0.15 * 耐久比` 由 [GunShoot] 算好传入）
-     */
-    fun spawn(
-        player: Player,
-        origin: Location,
-        direction: Vector,
-        ammo: AmmoData,
-        gun: GunData,
-        distance: Double,
-        speedMultiplier: Double,
+        speedMultiplier: Double = 1.0,
+        shotId: Long = 0L,
     ) {
         val cfg = GunSettings.ballistics
         val speedMult = speedMultiplier.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
@@ -141,31 +133,41 @@ object GunBallistics {
         val dir = direction.clone().normalize()
         val velocity = dir.clone().multiply(speedPerTick)
         // 同时存在的子弹上限：超了就把最早的一发回收
-        while (bullets.size >= cfg.maxBullets) {
-            bullets.removeAt(0)
+        while (bullets.isNotEmpty() && bullets.size >= cfg.maxBullets.coerceAtLeast(1)) {
+            bullets.removeFirst()
         }
-        bullets += Bullet(
-            pos = origin.clone(),
-            velocity = velocity,
-            traveled = distance,
-            ammo = ammo,
-            gun = gun,
-            owner = player.uniqueId,
-            pierceLeft = pierceCountOf(ammo),
-            speedLoss = GunSettings.penetration.speedLoss,
-            damageLoss = GunSettings.penetration.damageLoss,
-            damage = ammo.damage,
+        val pierce = pierceCountOf(ammo)
+        bullets.addLast(
+            Bullet(
+                pos = origin.clone(),
+                velocity = velocity,
+                traveled = distance,
+                ammo = ammo,
+                gun = gun,
+                owner = player.uniqueId,
+                entityPierceLeft = pierce,
+                blockPierceLeft = pierce,
+                speedLoss = GunSettings.penetration.speedLoss,
+                damageLoss = GunSettings.penetration.damageLoss,
+                damage = ammo.damage,
+                shotId = shotId,
+            ),
         )
         spawned++
-        devLog(
-            "[Gun] 生成子弹 gun=${gun.id} ammo=${ammo.id} " +
+        devLog {
+            "[Gun] 生成子弹 gun=${gun.id} ammo=${ammo.id} shot=$shotId " +
                 "伤害基数=${ammo.damage} 弹速=${"%.2f".format(speedPerTick)}/t " +
-                "每发弹丸=${ammo.pellets} 起点=${origin.x.toInt()},${origin.y.toInt()},${origin.z.toInt()}",
-        )
+                "每发弹丸=${ammo.pellets} 起点=${origin.x.toInt()},${origin.y.toInt()},${origin.z.toInt()}"
+        }
     }
 
-    /** 穿透次数 = 1 + 穿甲值/50（穿甲 50 → 2 次，穿甲 100 → 3 次）。 */
-    private fun pierceCountOf(ammo: AmmoData): Int =
+    /**
+     * 穿透次数 = 1 + 穿甲值/50（穿甲 50 → 2 次，穿甲 100 → 3 次）。
+     *
+     * 实体命中与方块穿透**各自**拥有这么多次：低穿甲弹（< 50）也能打穿一块薄方块后继续飞，
+     * 命中实体后仍按原规则（次数用完即回收）。
+     */
+    internal fun pierceCountOf(ammo: AmmoData): Int =
         (1 + (ammo.penetration / 50.0).toInt()).coerceIn(1, 8)
 
     /** 清空所有子弹（关服 / 重载时调用）。 */
@@ -178,24 +180,23 @@ object GunBallistics {
     /**
      * 推进一 tick。
      *
-     * 用**下标遍历**而不是快照 + `remove(bullet)`：`Bullet` 是 data class，
-     * 两发状态完全相同的子弹会 `equals` 相等，用值比较删除会误删同型子弹。
+     * 每发子弹从队头取出、推进、仍存活则放回队尾：整轮 O(n)，没有中间删除的搬移开销，
+     * 也不依赖 `Bullet` 的 `equals`（data class，两发状态完全相同的子弹会相等）。
+     * 本轮新生成的子弹（命中回调里触发）排在队尾，不会在本轮被推进。
      */
     fun tick() {
+        currentTick++
         if (bullets.isEmpty()) return
-        var index = 0
-        while (index < bullets.size) {
-            val bullet = bullets[index]
+        val count = bullets.size
+        repeat(count) {
+            if (bullets.isEmpty()) return
+            val bullet = bullets.removeFirst()
             val remove = try {
                 step(bullet)
             } catch (_: Exception) {
                 true
             }
-            if (remove) {
-                bullets.removeAt(index)
-            } else {
-                index++
-            }
+            if (!remove) bullets.addLast(bullet)
         }
     }
 
@@ -216,19 +217,28 @@ object GunBallistics {
         val speed = bullet.velocity.length()
         if (speed < 1e-5) return true
 
-        val steps = ceil(speed / cfg.subStep).toInt().coerceIn(1, cfg.maxSubSteps)
-        val stepLen = speed / steps
-        var dir = bullet.velocity.clone().normalize()
+        // 本 tick 的整段位移（截到剩余射程，射程外的命中不可能发生）
+        val tickLength = minOf(speed, maxRange - bullet.traveled)
+        if (tickLength <= 1e-9) return true
+        val dir = bullet.velocity.clone().normalize()
+        val start = bullet.pos.clone()
+        val startVec = start.toVector()
+        val startTraveled = bullet.traveled
+
+        // 2) 整段一次实体检测：按穿入距离排序的全部候选
+        val targets = findEntityHits(bullet, start, dir, tickLength)
+        var cursor = 0
+
+        val steps = ceil(tickLength / cfg.subStep.coerceAtLeast(0.01)).toInt()
+            .coerceIn(1, cfg.maxSubSteps.coerceAtLeast(1))
+        val stepLen = tickLength / steps
 
         for (stepIndex in 0 until steps) {
-            val from = bullet.pos.clone()
-            val remainingRange = maxRange - bullet.traveled
-            if (remainingRange <= 1e-9) return true
-            val segmentLength = minOf(stepLen, remainingRange)
-            val to = from.clone().add(dir.clone().multiply(segmentLength))
+            val segmentStart = stepIndex * stepLen
+            val segmentLength = if (stepIndex == steps - 1) tickLength - segmentStart else stepLen
+            val from = start.clone().add(dir.clone().multiply(segmentStart))
 
-            // Clamp entity and block traces to the remaining range so a hit beyond max range is impossible.
-            val target = findEntityHit(bullet, from, dir, segmentLength)
+            // 3) 子步方块检测
             val hit = try {
                 world.rayTraceBlocks(from, dir, segmentLength, FluidCollisionMode.NEVER, true)
             } catch (_: Exception) {
@@ -236,48 +246,48 @@ object GunBallistics {
             }
             val block = hit?.hitBlock
             val hitPos = hit?.hitPosition
-            val blockDistance = if (hitPos != null) from.toVector().distance(hitPos) else Double.MAX_VALUE
-            if (target != null && target.first < blockDistance) {
-                val hitPoint = from.clone().add(dir.clone().multiply(target.first))
-                bullet.hitEntityIds += target.second.uniqueId
+            val blockAt = if (block != null && hitPos != null) {
+                segmentStart + from.toVector().distance(hitPos)
+            } else {
+                Double.POSITIVE_INFINITY
+            }
+            val segmentEnd = minOf(segmentStart + segmentLength, blockAt)
+
+            // 先结算落在方块之前（或本子步之内）的实体命中，按穿入距离由近到远
+            while (cursor < targets.size && targets[cursor].first <= segmentEnd) {
+                val (entryDistance, target) = targets[cursor++]
+                if (target.uniqueId in bullet.hitEntityIds || target.isDead) continue
+                bullet.hitEntityIds += target.uniqueId
+                val hitPoint = start.clone().add(dir.clone().multiply(entryDistance))
                 // 伤害衰减必须使用本次命中点的距离，而不是本 tick 开始时的累计距离。
                 // 高速子弹可能在一个 tick 内飞过很长距离，否则近距离命中会被错误地按 0 距离结算。
-                val hitDistance = bullet.traveled + target.first
+                val hitDistance = startTraveled + entryDistance
                 entityHits++
-                devLog(
-                    "[Gun] 命中实体 type=${target.second.type} 距离=${"%.2f".format(hitDistance)} " +
-                        "伤害基数=${"%.2f".format(bullet.damage)} 穿甲=${bullet.ammo.penetration}",
-                )
-                GunDamage.applyHit(bullet, target.second, hitPoint, hitDistance)
-                bullet.pierceLeft = consumePierce(bullet.pierceLeft)
-                if (bullet.pierceLeft <= 0) return true
-                // 推进到实体碰撞箱出口，避免下一 tick 从目标内部开始，
-                // 把目标身后的墙误判为当前线段的直接命中。
-                val entityRange = rayBoxRange(from.toVector(), dir, segmentLength, target.second.boundingBox)
-                val exitDistance = (entityRange?.second ?: target.first) + 0.05
-                val entityExit = from.clone().add(dir.clone().multiply(exitDistance.coerceAtMost(segmentLength)))
-                bullet.traveled += from.toVector().distance(entityExit.toVector())
-                bullet.pos = entityExit
-                break
+                devLog {
+                    "[Gun] 命中实体 type=${target.type} 距离=${"%.2f".format(hitDistance)} " +
+                        "伤害基数=${"%.2f".format(bullet.damage)} 穿甲=${bullet.ammo.penetration}"
+                }
+                GunDamage.applyHit(bullet, target, hitPoint, hitDistance)
+                bullet.entityPierceLeft = consumePierce(bullet.entityPierceLeft)
+                if (bullet.entityPierceLeft <= 0) return true
             }
 
             if (block != null && hitPos != null) {
-                val thickness = thicknessOf(block, from.toVector(), dir, segmentLength)
-                val canPierce = canPierce(block, thickness)
-                if (canPierce && bullet.pierceLeft > 0) {
-                    bullet.pierceLeft = consumePierce(bullet.pierceLeft)
+                if (bullet.blockPierceLeft > 0 && canPierce(block)) {
+                    val thickness = thicknessOf(block, from.toVector(), dir, segmentLength)
+                    bullet.blockPierceLeft = consumePierce(bullet.blockPierceLeft)
                     bullet.velocity = bullet.velocity.multiply(1.0 - bullet.speedLoss)
                     bullet.damage *= (1.0 - bullet.damageLoss)
                     // 挪到方块另一侧，完成这次穿透，避免下一子步又打在同一面墙上。
                     val exit = hitPos.clone().add(dir.clone().multiply(thickness + 0.05))
-                    val exitDistance = from.toVector().distance(exit)
-                    if (exitDistance > remainingRange) return true
-                    bullet.traveled += exitDistance
+                    val exitDistance = startVec.distance(exit)
+                    if (startTraveled + exitDistance >= maxRange) return true
+                    bullet.traveled = startTraveled + exitDistance
                     bullet.pos = exit.toLocation(world)
-                    // 本次穿透已用尽次数：穿过方块后回收，不再命中墙后目标/继续穿透。
-                    if (bullet.pierceLeft <= 0) return true
-                    // 穿透后本 tick 不再推进（避免一 tick 连穿多堵墙）
-                    break
+                    // 穿透次数用完也不立即回收：继续飞行，能命中墙后的目标，再遇到方块才停下。
+                    // 穿透后本 tick 不再推进（避免一 tick 连穿多堵墙），下一 tick 从背面重新检测实体。
+                    spawnTracer(world, bullet.pos)
+                    return false
                 }
                 // 打不穿：停在方块表面
                 blockHits++
@@ -285,15 +295,15 @@ object GunBallistics {
                 return true
             }
 
-            // 3) 推进
-            bullet.pos = to
-            bullet.traveled += segmentLength
+            // 4) 推进
+            bullet.pos = start.clone().add(dir.clone().multiply(segmentStart + segmentLength))
+            bullet.traveled = startTraveled + segmentStart + segmentLength
 
             // The clamped segment reaches maxRange exactly; expire immediately instead of creating an extra segment.
-            if (bullet.traveled >= maxRange) return true
+            if (bullet.traveled >= maxRange - 1e-9) return true
         }
 
-        // 6) 曳光（每 tick 1 个）
+        // 5) 曳光（每 tick 1 个）
         spawnTracer(world, bullet.pos)
         return false
     }
@@ -301,11 +311,14 @@ object GunBallistics {
     // ==================== 方块穿透判定 ====================
 
     /**
-     * 方块「厚度」：沿射线方向穿入到穿出的距离（格）。
+     * 方块「厚度」：沿射线方向穿入到穿出的距离（格），只用来算穿透后的出口位置。
      *
      * 用 `block.getCollisionShape().getBoundingBoxes()`（方块局部 0~1 坐标）平移到世界坐标后
      * 做线段-AABB 相交；取最近的那个碰撞箱的 (穿出 - 穿入) 作为厚度。
-     * 没有碰撞箱（例如纯装饰方块）返回 0（等价于「无限薄」，可穿透）。
+     * 没有碰撞箱（例如纯装饰方块）返回 0。
+     *
+     * ⚠️ 不能拿它判断「能不能打穿」：射线擦过整格方块的棱角时弦长也可以很短。
+     * 「薄不薄」看碰撞箱自身最窄的那一维（[shapeMinExtent]）。
      */
     private fun thicknessOf(block: Block, origin: Vector, dir: Vector, len: Double): Double {
         val boxes = try {
@@ -335,21 +348,97 @@ object GunBallistics {
         return bestThickness
     }
 
-    private fun canPierce(block: Block, thickness: Double): Boolean {
-        val cfg = GunSettings.penetration
-        val name = try {
-            block.type.name
+    /**
+     * 碰撞箱最窄一维的尺寸（格）：所有碰撞箱里「最大那一维都很窄」才算薄。
+     *
+     * 取每个碰撞箱的最小边长，再取这些值里的**最大值**：玻璃板（0.125 宽）、地毯（0.0625 高）
+     * 是薄的；整格方块（1.0）、台阶（0.5）不是。没有碰撞箱返回 0。
+     */
+    private fun shapeMinExtent(block: Block): Double {
+        val boxes = try {
+            block.collisionShape.boundingBoxes
         } catch (_: Exception) {
-            ""
+            return 1.0
+        }
+        if (boxes.isEmpty()) return 0.0
+        return boxes.maxOf { box -> minOf(box.widthX, box.height, box.widthZ) }
+    }
+
+    /**
+     * 明确可打穿的「薄」方块白名单（标签部分）。
+     *
+     * 以前用 `name.contains("GLASS" / "SNOW" / "GRASS" / "DOOR" / "FENCE" …)` 子串匹配，
+     * 于是整格的玻璃块、雪块、草方块（GRASS_BLOCK）、甚至 `*_FENCE_GATE` 以外的各种同名整块都能被打穿。
+     * 现在只认这些明确的非整格 / 碰撞箱很薄的方块。
+     */
+    private val PENETRABLE_TAGS: List<Tag<Material>> by lazy {
+        listOfNotNull(
+            safeTag { Tag.LEAVES },
+            safeTag { Tag.DOORS },
+            safeTag { Tag.TRAPDOORS },
+            safeTag { Tag.FENCES },
+            safeTag { Tag.FENCE_GATES },
+            safeTag { Tag.WOOL_CARPETS },
+            safeTag { Tag.BUTTONS },
+            safeTag { Tag.RAILS },
+            safeTag { Tag.CANDLES },
+            safeTag { Tag.SAPLINGS },
+            safeTag { Tag.FLOWERS },
+            safeTag { Tag.ALL_SIGNS },
+            safeTag { Tag.CLIMBABLE },
+            safeTag { Tag.BANNERS },
+        )
+    }
+
+    /** 明确可打穿的单个材质（标签覆盖不到的）。注意是雪**层** `SNOW`，不是雪块 `SNOW_BLOCK`。 */
+    private val PENETRABLE_MATERIALS: Set<String> = setOf(
+        "GLASS_PANE", "IRON_BARS", "COBWEB", "SNOW", "MOSS_CARPET", "PALE_MOSS_CARPET",
+        "LEVER", "TORCH", "WALL_TORCH", "SOUL_TORCH", "SOUL_WALL_TORCH", "REDSTONE_TORCH",
+        "REDSTONE_WALL_TORCH", "TRIPWIRE", "TRIPWIRE_HOOK", "FLOWER_POT",
+    )
+
+    private inline fun safeTag(block: () -> Tag<Material>?): Tag<Material>? = try {
+        block()
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** 材质是否在白名单里：标签 / 单个材质 / 有色玻璃板 `*_STAINED_GLASS_PANE` / 各种 `*_BARS`。 */
+    private fun isWhitelisted(type: Material): Boolean {
+        val name = type.name
+        if (name in PENETRABLE_MATERIALS) return true
+        if (name.endsWith("_GLASS_PANE") || name.endsWith("_BARS")) return true
+        return PENETRABLE_TAGS.any {
+            try {
+                it.isTagged(type)
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    /**
+     * 能否打穿：
+     * - 硬度必须在 `penetration.hardness-limit` 以内（铁门、铁栏杆默认打不穿）；
+     * - 且满足其一：在薄方块白名单里，或碰撞箱最窄一维 <= `penetration.thin`（地毯、雪层这类）。
+     *
+     * 整格方块（草方块、雪块、整块玻璃……）两条都不满足，打不穿。
+     */
+    private fun canPierce(block: Block): Boolean {
+        val cfg = GunSettings.penetration
+        val type = try {
+            block.type
+        } catch (_: Exception) {
+            return false
         }
         val hardness = try {
-            block.type.hardness.toDouble()
+            type.hardness.toDouble()
         } catch (_: Exception) {
             Double.MAX_VALUE
         }
-        val thinEnough = thickness <= cfg.thin && hardness in 0.0..cfg.hardnessLimit
-        if (thinEnough) return true
-        return PENETRABLE_KEYWORDS.any { name.contains(it) } && hardness <= cfg.hardnessLimit
+        if (hardness < 0.0 || hardness > cfg.hardnessLimit) return false
+        if (isWhitelisted(type)) return true
+        return shapeMinExtent(block) <= cfg.thin
     }
 
     private fun playBlockHit(world: World, point: Location) {
@@ -362,14 +451,18 @@ object GunBallistics {
 
     // ==================== 实体命中判定 ====================
 
-    /** 在 [from] 到 [from + dir*len] 这一段上找最近的实体命中，返回 (距离, 实体)。 */
-    private fun findEntityHit(
+    /**
+     * 在 [from] 到 [from + dir*len] 这一段上找出**全部**实体命中，按穿入距离升序返回 (距离, 实体)。
+     *
+     * 一 tick 只调一次：调用方按子步顺序依次消费，排在方块之后的命中留给下一 tick 重新检测。
+     */
+    private fun findEntityHits(
         bullet: Bullet,
         from: Location,
         dir: Vector,
         len: Double,
-    ): Pair<Double, LivingEntity>? {
-        val world = from.world ?: return null
+    ): List<Pair<Double, LivingEntity>> {
+        val world = from.world ?: return emptyList()
         // ⚠️ 不能用 `BoundingBox.of(corner1, corner2)`：Paper 的实现是把两个角的坐标**原样**
         // 当作 (minX,minY,minZ,maxX,maxY,maxZ)，**不做排序归一化**。
         // 子弹方向只要有负分量（往下打、往 -X / -Z 打），盒子就变成 min > max 的反向盒子，
@@ -396,21 +489,17 @@ object GunBallistics {
         } catch (_: Exception) {
             emptyList()
         }
-        if (candidates.isEmpty()) return null
+        if (candidates.isEmpty()) return emptyList()
 
-        var bestT = Double.MAX_VALUE
-        var best: LivingEntity? = null
         val origin = from.toVector()
+        val hits = ArrayList<Pair<Double, LivingEntity>>(candidates.size)
         for (entity in candidates) {
             val living = entity as? LivingEntity ?: continue
             val range = rayBoxRange(origin, dir, len, living.boundingBox) ?: continue
-            if (range.first < bestT) {
-                bestT = range.first
-                best = living
-            }
+            hits += range.first to living
         }
-        val target = best ?: return null
-        return bestT to target
+        hits.sortBy { it.first }
+        return hits
     }
 
     // ==================== 曳光 ====================

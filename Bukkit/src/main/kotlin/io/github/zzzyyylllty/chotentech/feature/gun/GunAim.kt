@@ -9,8 +9,6 @@ import org.bukkit.attribute.AttributeModifier
 import org.bukkit.entity.Player
 import org.bukkit.inventory.EquipmentSlotGroup
 import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 出枪（draw）与瞄准（ADS）。
@@ -59,13 +57,7 @@ object GunAim {
     /** 右键保持的宽限时间（毫秒）。客户端按住右键时约每 200ms 重发一次使用包。 */
     private const val ADS_HOLD_GRACE_MS = 600L
 
-    /** 记录「进入瞄准前」的属性修饰符是否已存在，避免重复添加。 */
-    private val moveModifierApplied = ConcurrentHashMap<UUID, Boolean>()
-
     // ==================== 出枪 ====================
-
-    /** 体力不足提示的间隔（毫秒）：tick 兜底路径会反复尝试，提示不能跟着刷屏。 */
-    private val lastFailNoticeAt = ConcurrentHashMap<UUID, Long>()
 
     /**
      * 开始出枪（切枪 / 首次持枪时调用）。
@@ -114,10 +106,11 @@ object GunAim {
 
     /** 体力不足提示（1.5 秒内最多一条，避免 tick 兜底路径每 tick 刷一遍）。 */
     private fun notifyDrawBlocked(player: Player, cost: Double) {
+        // 节流时间戳记在会话里（随会话一起清理），tick 兜底路径反复尝试时提示不会刷屏
+        val session = PlayerGunSessions.of(player)
         val now = System.currentTimeMillis()
-        val last = lastFailNoticeAt[player.uniqueId] ?: 0L
-        if (now - last < 1500L) return
-        lastFailNoticeAt[player.uniqueId] = now
+        if (now - session.lastDrawFailNoticeAt < 1500L) return
+        session.lastDrawFailNoticeAt = now
         sendActionBar(player, "<#E08A98>手部体力不足（需要 ${fmt(cost)}），无法出枪")
     }
 
@@ -188,8 +181,10 @@ object GunAim {
 
     /**
      * 每 tick 检查按住状态：超时未续期 / 手空了 / 换枪 → 退出瞄准。
+     *
+     * @param holdingGun 本 tick 主手是否是枪（由 [GunStateManager] 的手持识别传入，不再重复识别）
      */
-    fun tickHold(player: Player) {
+    fun tickHold(player: Player, holdingGun: Boolean) {
         val state = GunStateManager.existing(player) ?: return
         if (!state.ads) return
         if (System.currentTimeMillis() > state.adsHoldUntilMs) {
@@ -197,8 +192,7 @@ object GunAim {
             return
         }
         // 手持已经不是这把枪（被换走 / 丢出）时立刻退出
-        val gun = GunRegistry.gunOf(player.inventory.itemInMainHand)
-        if (gun == null) setAds(player, false)
+        if (!holdingGun) setAds(player, false)
     }
 
     private fun enterAds(player: Player, gun: GunData) {
@@ -218,6 +212,9 @@ object GunAim {
 
     /**
      * 设置瞄准状态（含全部副作用），幂等。
+     *
+     * ADS 的**唯一真值**是 [PlayerGunState.ads]（挂在 [PlayerGunSession] 上）；
+     * FOV 缩放（[GunZoom]）、移速修饰符、aiming 模型都只是它的副作用，只从这里驱动。
      */
     fun setAds(player: Player, ads: Boolean) {
         val state = GunStateManager.existing(player)
@@ -226,7 +223,7 @@ object GunAim {
             if (!ads) {
                 applyMoveSpeed(player, false)
                 GunZoom.clear(player)
-                GunModel.forget(player)
+                GunModel.release(player)
             }
             return
         }
@@ -251,6 +248,12 @@ object GunAim {
     /**
      * 复位（切枪 / 死亡 / 退出世界 / 关服时调用）：退出瞄准、还原移速与视野、还原常态模型，
      * 并把 HUD 那一行清掉。
+     *
+     * 必须在会话被删**之前**调用（[GunStateManager.clear] 保证这个顺序）：
+     * 以前会话先删、再 reset，`existing()?.let` 全是空操作。
+     *
+     * 模型用 [GunModel.release] 而不是只忘记缓存：离手前把那把枪写回 general，
+     * 否则它会带着 aiming / reload / shoot / blocked 模型躺在背包或地上。
      */
     fun reset(player: Player) {
         ThermalManager.clear(player)
@@ -261,11 +264,10 @@ object GunAim {
         }
         applyMoveSpeed(player, false)
         GunZoom.clear(player)
-        GunModel.forget(player)
+        GunModel.release(player)
         GunNameplate.forget(player)
         // 不手持枪械就不该继续显示「耐久 / 体力」那一行：ActionBar 不会自己消失
         GunHud.clear(player)
-        lastFailNoticeAt.remove(player.uniqueId)
     }
 
     // ==================== 移速 ====================
@@ -296,20 +298,13 @@ object GunAim {
             // 先清（含历史遗留），再按需添加 —— 顺序很重要，绝不能只加不清
             removeOurModifiers(attribute, amount)
 
-            if (!ads) {
-                moveModifierApplied.remove(player.uniqueId)
-                return
-            }
+            if (!ads) return
             if (multiplier >= 0.999) return
-            // 幂等：同一份减速只挂一个
-            if (attribute.modifiers.any { it.key == MOVE_MODIFIER_KEY }) {
-                moveModifierApplied[player.uniqueId] = true
-                return
-            }
+            // 幂等：同一份减速只挂一个（上面刚清过，这里正常不会命中）
+            if (attribute.modifiers.any { it.key == MOVE_MODIFIER_KEY }) return
             attribute.addModifier(
                 AttributeModifier(MOVE_MODIFIER_KEY, amount, AttributeModifier.Operation.MULTIPLY_SCALAR_1),
             )
-            moveModifierApplied[player.uniqueId] = true
         } catch (_: Exception) {
             // 属性写入失败不影响射击
         }

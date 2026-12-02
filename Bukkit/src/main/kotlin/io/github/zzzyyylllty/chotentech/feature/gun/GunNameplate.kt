@@ -8,8 +8,6 @@ import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.meta.ItemMeta
 import org.bukkit.persistence.PersistentDataType
 import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 把**耐久**写进枪械物品的显示名称（例如 `OFN-12手枪 [873/1000]`）。
@@ -48,11 +46,8 @@ object GunNameplate {
         """\s*(?:<#[0-9A-Fa-f]{6}>)?\[[^\[\]]*\d[^\[\]]*/\s*[^\[\]]*\d[^\[\]]*](?:</#[0-9A-Fa-f]{6}>)?\s*$""",
     )
 
-    /** uuid → (instanceId → 上次渲染出的名称)，用来做变更检测。 */
-    private val rendered = ConcurrentHashMap<UUID, MutableMap<String, String>>()
-
-    /** 每个玩家最多记住最近几个枪械实例（防止长期在线时二级 map 无限增长）。 */
-    private const val MAX_RENDER_KEYS = 4
+    // 变更检测缓存（instanceId → 上次渲染出的名称）在 [PlayerGunSession.rendered]：
+    // 真正的 LRU，最多 [PlayerGunSession.MAX_RENDER_KEYS] 项，随会话一起清掉。
 
     // ==================== 对外 ====================
 
@@ -63,12 +58,33 @@ object GunNameplate {
      */
     fun refreshHeld(player: Player, held: ItemStack, gun: GunData, state: GunState): Boolean {
         if (!GunSettings.nameplate.enabled) return false
-        val max = try {
-            AddonManager.effectiveAttributes(gun, held).durability
+        if (!render(player, held, state, maxDurability(gun, held))) return false
+        // 必须**无条件**写回主手：`itemInMainHand` 每次调用都会新建一个 CraftItemStack
+        // 包装对象（mirror），所以拿 `===` 去比对永远为 false —— 那样服务端名称变了、
+        // 客户端却收不到更新包，玩家要重新手持才看得到新耐久。
+        // `refreshHeld` 的语义本来就是「刷新主手」，这里不需要再判断。
+        return try {
+            if (!held.type.isAir) player.inventory.setItemInMainHand(held)
+            true
         } catch (_: Exception) {
-            gun.attributes.durability
+            false
         }
-        return render(player, held, state, max)
+    }
+
+    /**
+     * 1 tick 循环用：只改 [frame] 的物品并标脏，由 tick 末尾统一写回主手（每 tick 最多写回一次）。
+     */
+    fun renderInto(player: Player, frame: HeldFrame): Boolean {
+        if (!GunSettings.nameplate.enabled) return false
+        if (!render(player, frame.item, frame.gunState, maxDurability(frame.gun, frame.item))) return false
+        frame.markDirty()
+        return true
+    }
+
+    private fun maxDurability(gun: GunData, held: ItemStack): Double = try {
+        AddonManager.effectiveAttributes(gun, held).durability
+    } catch (_: Exception) {
+        gun.attributes.durability
     }
 
     /** 已持有物品但不方便传 state 时的便捷入口（内部读一次 NBT）。 */
@@ -79,12 +95,15 @@ object GunNameplate {
 
     /** 改完名称后清掉缓存（切枪 / 下线时调用，避免 UUID 表越积越大）。 */
     fun forget(player: Player) {
-        rendered.remove(player.uniqueId)
+        val rendered = PlayerGunSessions.peek(player)?.rendered ?: return
+        synchronized(rendered) { rendered.clear() }
     }
 
     /** 全局清空（重载 / 关服）。 */
     fun clear() {
-        rendered.clear()
+        for (session in PlayerGunSessions.all()) {
+            synchronized(session.rendered) { session.rendered.clear() }
+        }
     }
 
     // ==================== 渲染 ====================
@@ -108,24 +127,14 @@ object GunNameplate {
         val target = base + suffix
 
         val key = state.instanceId.ifEmpty { "shared" }
-        val previous = rendered.getOrPut(player.uniqueId) { ConcurrentHashMap() }
-        // 只保留最近 4 个实例（换枪 / 换实例不会无限累积二级 map）
-        if (previous.size > MAX_RENDER_KEYS && !previous.containsKey(key)) {
-            previous.keys.firstOrNull { it != key }?.let(previous::remove)
-        }
-        if (previous[key] == target) return false
+        // 真正的 LRU（accessOrder + removeEldestEntry），超过上限自动淘汰最久未用的实例
+        val previous = PlayerGunSessions.of(player).rendered
+        if (synchronized(previous) { previous[key] } == target) return false
 
         return try {
             meta.displayName(mmUtil.deserialize(target.legacyToMiniMessage()))
             item.itemMeta = meta
-            // 必须**无条件**写回主手：`itemInMainHand` 每次调用都会新建一个 CraftItemStack
-            // 包装对象（mirror），所以拿 `===` 去比对永远为 false —— 那样服务端名称变了、
-            // 客户端却收不到更新包，玩家要重新手持才看得到新耐久。
-            // `refreshHeld` 的语义本来就是「刷新主手」，这里不需要再判断。
-            if (!item.type.isAir) {
-                player.inventory.setItemInMainHand(item)
-            }
-            previous[key] = target
+            synchronized(previous) { previous[key] = target }
             true
         } catch (_: Exception) {
             false
@@ -133,7 +142,18 @@ object GunNameplate {
     }
 
     /**
-     * 去掉名称末尾由本类附加的耐久后缀（纯文本用；HUD 取名字时用）。
+     * 读物品 PDC 里记着的**基础名称**（MiniMessage 串，不含耐久后缀）；没记过返回 null。
+     *
+     * 只读、不写 PDC。HUD 用它取名字，不必再依赖「先拼后缀、再用正则剥掉」。
+     */
+    fun storedBaseName(item: ItemStack): String? = try {
+        item.itemMeta?.persistentDataContainer?.get(BASE_KEY, PersistentDataType.STRING)?.takeIf { it.isNotEmpty() }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * 去掉名称末尾由本类附加的耐久后缀（纯文本用；没有 PDC 基础名的旧物品兜底）。
      *
      * 示例：`OFN-12手枪 [873/1000]` → `OFN-12手枪`。
      */

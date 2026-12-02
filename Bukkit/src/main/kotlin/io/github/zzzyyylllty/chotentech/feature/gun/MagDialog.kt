@@ -31,9 +31,9 @@ import java.time.Duration
  * | 按钮 | 行为 |
  * |---|---|
  * | 压入一发 | 从背包找第一种匹配口径的子弹压入一发（可连点） |
- * | 一键压满 | [GunAction.bulkInsert]：链式压到满 / 弹尽 |
+ * | 一键压满 | [MagLoadingService.bulkInsert]：链式压到满 / 弹尽 |
  * | 退出一发 | 退出一发到背包 |
- * | 一键退空 | [GunAction.bulkRemove]：链式退到空 |
+ * | 一键退空 | [MagLoadingService.bulkRemove]：链式退到空 |
  * | 检视弹匣 | 走 `mag.ammoInspectionTime` 的检视读条 |
  *
  * 对话框**点完不关**（`afterAction = NONE`），并且在每一步读条结束后**重新弹一次**，
@@ -93,8 +93,8 @@ private object MagDialogImpl {
         val mag = GunRegistry.magOf(held) ?: return false
         val ammo = MagazineCore.readAmmo(held)
         val capacity = mag.capacity.coerceAtLeast(0)
-        val matchingAmmo = GunAction.firstMatchingAmmo(player, mag)
-        val matchingCount = if (matchingAmmo == null) 0 else GunAction.countAmmo(player, matchingAmmo)
+        val matchingAmmo = GunInventoryUtil.firstMatchingAmmo(player, mag)
+        val matchingCount = if (matchingAmmo == null) 0 else GunInventoryUtil.countAmmo(player, matchingAmmo)
         val notFull = ammo.size < capacity
         val canInsert = matchingAmmo != null && matchingCount > 0 && notFull
         val hasAmmo = ammo.isNotEmpty()
@@ -166,7 +166,7 @@ private object MagDialogImpl {
             mmUtil.deserialize(statusText(player, mag, capacity, matchingAmmo, matchingCount)),
             BODY_WIDTH,
         )
-        val snapshot = GunAction.snapshot(player)
+        val snapshot = TimedActionRunner.snapshot(player)
         val footer = if (snapshot != null) {
             "<#8FD4A6>进行中：</#8FD4A6><#EFDF8F>${snapshot.type.label} ${snapshot.percent}%</#EFDF8F>"
         } else {
@@ -192,7 +192,7 @@ private object MagDialogImpl {
         } else {
             "<#E08A98>不允许"
         }
-        lines += "<#A9B4C3>检视耗时 <#EFDF8F>${GunMenu.num(mag.ammoInspectionTime.takeIf { it > 0.0 } ?: 2.0)}s"
+        lines += "<#A9B4C3>检视耗时 <#EFDF8F>${GunText.num(MagLoadingService.inspectSeconds(mag))}s"
         // 用真正的换行符：MiniMessage 会原样保留字面换行，少一层标签解析
         return lines.joinToString("\n")
     }
@@ -226,11 +226,16 @@ private object MagDialogImpl {
             val held = target.inventory.itemInMainHand
             val ammoId = matchingAmmo
             if (ammoId == null) {
-                GunPrompt.show(target, "<#E08A98>背包里没有匹配 ${mag.caliber} 的子弹")
+                GunText.prompt(target, "<#E08A98>背包里没有匹配 ${mag.caliber} 的子弹")
                 reshow(target)
                 return@button
             }
-            val started = GunAction.insertRound(target, held, ammoId) { reshow(target) }
+            // 结算成功 / 失败 / 被中断都要重开刷新数字（回调约定见 MagLoadingService）
+            val started = MagLoadingService.insertRound(
+                target, held, ammoId,
+                onDone = { reshow(target) },
+                onStopped = { reshow(target) },
+            )
             if (!started) reshow(target)
         }
 
@@ -241,7 +246,7 @@ private object MagDialogImpl {
             disabledTip = insertDisabledReason,
             player = player,
         ) { target ->
-            val started = GunAction.bulkInsert(target, target.inventory.itemInMainHand) { reshow(target) }
+            val started = MagLoadingService.bulkInsert(target, target.inventory.itemInMainHand, onStopped = { reshow(target) })
             if (!started) reshow(target)
         }
 
@@ -252,7 +257,11 @@ private object MagDialogImpl {
             disabledTip = "弹匣里没有子弹",
             player = player,
         ) { target ->
-            val started = GunAction.removeRound(target, target.inventory.itemInMainHand) { reshow(target) }
+            val started = MagLoadingService.removeRound(
+                target, target.inventory.itemInMainHand,
+                onDone = { reshow(target) },
+                onStopped = { reshow(target) },
+            )
             if (!started) reshow(target)
         }
 
@@ -263,7 +272,7 @@ private object MagDialogImpl {
             disabledTip = "弹匣里没有子弹",
             player = player,
         ) { target ->
-            val started = GunAction.bulkRemove(target, target.inventory.itemInMainHand) { reshow(target) }
+            val started = MagLoadingService.bulkRemove(target, target.inventory.itemInMainHand, onStopped = { reshow(target) })
             if (!started) reshow(target)
         }
 
@@ -271,11 +280,11 @@ private object MagDialogImpl {
             label = "检视弹匣",
             enabled = true,
             enabledTip = magazineCapacityLore(capacity) + "<br>" +
-                "检视耗时 ${GunMenu.num(mag.ammoInspectionTime.takeIf { it > 0.0 } ?: 2.0)}s，读数可能有一档误差",
+                "检视耗时 ${GunText.num(MagLoadingService.inspectSeconds(mag))}s，读数可能有一档误差",
             disabledTip = "",
             player = player,
         ) { target ->
-            GunAction.inspectMagItem(target, target.inventory.itemInMainHand)
+            MagLoadingService.inspectMagItem(target, target.inventory.itemInMainHand)
             reshow(target)
         }
 
@@ -325,15 +334,17 @@ private object MagDialogImpl {
         action: (Player) -> Unit,
     ) {
         if (!target.isOnline) return
+        // 点击是「对话框确实还开着」的可靠信号（afterAction = NONE，点完不关）：续上登记
+        GunDialogSessions.mark(target)
         if (!enabled) {
-            if (disabledReason.isNotEmpty()) GunPrompt.show(target, "<#E08A98>✗ $disabledReason")
+            if (disabledReason.isNotEmpty()) GunText.prompt(target, "<#E08A98>✗ $disabledReason")
             return
         }
         // 回调仍要走主线程：对话框回调可能来自网络线程（不同实现不一样，统一转一次最稳）
         submit(delay = 1, async = false) {
             if (!target.isOnline) return@submit
             if (GunRegistry.magOf(target.inventory.itemInMainHand) == null) {
-                GunPrompt.show(target, "<#E08A98>主手已经不是弹匣了")
+                GunText.prompt(target, "<#E08A98>主手已经不是弹匣了")
                 return@submit
             }
             try {
@@ -344,18 +355,26 @@ private object MagDialogImpl {
         }
     }
 
-    /** 重开一次对话框，把装填数字刷成最新（主手已经不是这个弹匣就不再弹回来）。 */
+    /**
+     * 重开一次对话框，把装填数字刷成最新（主手已经不是这个弹匣就不再弹回来）。
+     *
+     * 玩家已经 ESC / 点「关闭」关掉对话框（登记已作废）时**不再弹回来**：
+     * 以前批量链跑完会把玩家刚关掉的界面又弹出来。
+     */
     private fun reshow(player: Player) {
         if (!player.isOnline) return
+        if (!GunDialogSessions.isShown(player)) return
         try {
             if (GunRegistry.magOf(player.inventory.itemInMainHand) == null) {
                 // 主手已经不是弹匣：把还开着的界面关掉，别留一个点不动的死界面。
                 closeQuietly(player)
-                GunPrompt.show(player, "<#DFBD7C>主手已不是弹匣，装填界面已关闭")
+                GunText.prompt(player, "<#DFBD7C>主手已不是弹匣，装填界面已关闭")
                 return
             }
-            open(player)
-        } catch (_: Throwable) {
+            // 走 MagDialog.open：它会重新登记对话框（mark）
+            MagDialog.open(player)
+        } catch (e: Throwable) {
+            devLog { "[Gun] 重开弹匣对话框失败: ${e::class.simpleName}: ${e.message}" }
         }
     }
 
@@ -376,11 +395,13 @@ private object MagDialogImpl {
         }
     }
 
+    /** 「关闭」按钮与 ESC（原版 ESC 走 exit_action）都会走到这里。 */
     private fun closeQuietly(player: Player) {
         GunDialogSessions.forget(player)
         try {
             player.closeDialog()
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            devLog { "[Gun] 关闭弹匣对话框失败: ${e::class.simpleName}: ${e.message}" }
         }
     }
 }

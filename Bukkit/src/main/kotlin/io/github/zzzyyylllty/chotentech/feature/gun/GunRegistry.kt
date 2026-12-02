@@ -13,6 +13,10 @@ import org.bukkit.inventory.ItemStack
  * - **单条失败隔离**：每一条配置单独 try/catch，一条坏 YAML 不能中断整轮加载。
  * - **线程安全**：`@Volatile` 快照可被任意线程读取，异步 reload 不会产生空表窗口。
  * - **幂等**：多次 reload 结果一致，不做任何「只 put 不 clear」的累积。
+ * - **正式告警**：解析失败 / 跨段引用错误走 [GunConfigReader.warn]（正式服控制台可见），
+ *   不再只写 devLog。
+ * - **加载顺序**：枪械热量缺省取自 [GunSettings]，必须先 `GunSettings.load()` 再 [reload]；
+ *   外部请统一调用 [GunSystem.reloadAll]。
  */
 object GunRegistry {
 
@@ -38,7 +42,7 @@ object GunRegistry {
         val items = try {
             Sertraline.api().getAllItems()
         } catch (e: Exception) {
-            devLog("[Gun] 读取 Sertraline 物品表失败，保留上一份枪械注册表: ${e.message}")
+            GunConfigReader.warn("[Gun] 读取 Sertraline 物品表失败，保留上一份枪械注册表: ${e.message}")
             return
         }
 
@@ -61,7 +65,7 @@ object GunRegistry {
                 loadOne(id, item.config, guns, mags, ammos, addons, armors)
             } catch (e: Exception) {
                 failed++
-                devLog("[Gun] 加载物品 ${key} 失败，已跳过: ${e.message}")
+                GunConfigReader.warn("[Gun] 加载物品 ${key} 失败，已跳过: ${e.message}")
             }
         }
 
@@ -101,8 +105,12 @@ object GunRegistry {
             guard("mag", id) { GunConfigParser.parseMag(id, raw)?.also { mags[id] = it } }
         }
         section(config, "ammo")?.let { raw ->
-            // 兼容写法：ammo 段同时带 gunType + attributes 且没有 damage/penetration 时按配件解析
+            // 兼容写法：ammo 段同时带 gunType + attributes 且没有 damage/penetration 时按配件解析。
+            // 该写法已弃用：保留兼容，但加载时正式告警，提示改写成 addon 段。
             if (GunConfigParser.isAddonShapedAmmo(raw)) {
+                GunConfigReader.warn(
+                    "[Gun] 物品 $id 用 ammo 段写配件（gunType + attributes）的兼容写法已弃用，请改写成 addon 段"
+                )
                 guard("ammo(addon 兼容)", id) { GunConfigParser.parseAddon(id, raw)?.also { addons[id] = it } }
             } else {
                 guard("ammo", id) { GunConfigParser.parseAmmo(id, raw)?.also { ammos[id] = it } }
@@ -133,26 +141,26 @@ object GunRegistry {
         val noAmmo = snapshot.guns.values
             .filter { it.caliber.isNotBlank() && it.caliber.lowercase() !in calibers }
             .map { "${it.id}(${it.caliber})" }
-        if (noAmmo.isNotEmpty()) devLog("[Gun] 以下枪械的口径没有任何 ammo 定义，将永远打不响: $noAmmo")
+        if (noAmmo.isNotEmpty()) GunConfigReader.warn("[Gun] 以下枪械的口径没有任何 ammo 定义，将永远打不响: $noAmmo")
 
         val noMag = snapshot.guns.values
             .filter { it.caliber.isNotBlank() && it.caliber.lowercase() !in magCalibers }
             .map { "${it.id}(${it.caliber})" }
-        if (noMag.isNotEmpty()) devLog("[Gun] 以下枪械的口径没有任何 mag 定义，换弹永远找不到弹匣: $noMag")
+        if (noMag.isNotEmpty()) GunConfigReader.warn("[Gun] 以下枪械的口径没有任何 mag 定义，换弹永远找不到弹匣: $noMag")
 
         val badAddons = snapshot.addons.values
             .filter { addon ->
                 addon.gunType.isNotEmpty() &&
-                    addon.gunType.none { it == "*" || it in gunTypes }
+                    addon.gunType.none { it == AddonManager.ANY_GUN_TYPE || gunTypes.any { type -> type.equals(it, true) } }
             }
             .map { "${it.id}(${it.gunType})" }
-        if (badAddons.isNotEmpty()) devLog("[Gun] 以下配件的 gunType 没有任何枪械匹配: $badAddons")
+        if (badAddons.isNotEmpty()) GunConfigReader.warn("[Gun] 以下配件的 gunType 没有任何枪械匹配: $badAddons")
 
         val badMaterials = snapshot.armors.values
             .filter { it.material.uppercase() !in materials }
             .map { "${it.id}(${it.material})" }
         if (badMaterials.isNotEmpty()) {
-            devLog("[Gun] 以下护甲使用了未定义的 material，将按 IRON 静默结算: $badMaterials")
+            GunConfigReader.warn("[Gun] 以下护甲使用了未定义的 material，将按 IRON 静默结算: $badMaterials")
         }
     }
 
@@ -160,7 +168,7 @@ object GunRegistry {
         try {
             block()
         } catch (e: Exception) {
-            devLog("[Gun] 注册 $section 段失败 (id=$id)，已跳过: ${e.message}")
+            GunConfigReader.warn("[Gun] 注册 $section 段失败 (id=$id)，已跳过: ${e.message}")
         }
     }
 

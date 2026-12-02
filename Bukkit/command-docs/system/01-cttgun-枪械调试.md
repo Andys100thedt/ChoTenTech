@@ -28,7 +28,8 @@
 | `/cttgun fill <ammo_id>` | 往手持枪械的 `magAmmo` 写入默认 8 发子弹 | `chotentech.command.gun` |
 | `/cttgun fill <ammo_id> <count>` | 写入指定发数 | `chotentech.command.gun` |
 | `/cttgun state` | 打印手持枪械的原始 NBT + 运行时状态 | `chotentech.command.gun` |
-| `/cttgun reload` | **瞬间**完成一次标准换弹（跳过读条） | `chotentech.command.gun` |
+| `/cttgun instantreload`（等价 `instant-reload`） | **瞬间**完成一次标准换弹（跳过读条） | `chotentech.command.gun` |
+| `/cttgun reload` | **已弃用**：`instantreload` 的旧名，行为相同并提示改用新名 | `chotentech.command.gun` |
 | `/cttgun menu` | 打开手持物对应的菜单（枪 → `GunMenu`，弹匣 → `MagMenu`） | `chotentech.command.gun` |
 | `/cttgun migrate`（等价 `migrate-crossbow`、`migratecrossbow`） | 旧弩弹匣 `cmag` → `sertraline_data.mag` 迁移，默认 dry-run | `chotentech.command.gun` |
 | `/cttgun migrate <flag>` | 同上；`--apply` / `apply` 时真正写回 NBT | `chotentech.command.gun` |
@@ -143,8 +144,9 @@
   - 最后一行：物品原始 NBT（`getItemTag().toJsonSimplified()`）。
 - **示例**：`/ctt gun state`
 
-### `/cttgun reload`
+### `/cttgun instantreload` / `/cttgun instant-reload`（旧名 `/cttgun reload`，已弃用）
 
+- **命名说明**：旧名 `reload` 容易被误认为「重载配置」，已改名为 `instantreload`；`reload` 仍可用，但执行时会先提示「已弃用，请改用 `/cttgun instantreload`」。
 - **用途**：**调试专用**：立刻完成一次标准换弹，免去等待读条，方便反复手测「枪 ↔ 弹匣」的 NBT 往返。
 - **参数**：无（**不接受**任何参数）。
 - **权限**：`chotentech.command.gun`。
@@ -154,7 +156,7 @@
   - 先 `GunAction.cancel(player)` 停掉可能正在跑的读条（避免它稍后再结算一次顶掉本次结果），再 `GunAction.reloadStandard(player, held, instant = true)`。
   - 完成后输出枪械 ID、弹匣 ID（空则「无」）、弹匣发数、膛内发数。
   - 注意：本指令**不会**重载配置，与 `/ctt reload` 完全不同。
-- **示例**：`/ctt gun reload`
+- **示例**：`/ctt gun instantreload`
 
 ### `/cttgun menu`
 
@@ -167,7 +169,7 @@
 
 ### `/cttgun migrate` / `/cttgun migrate-crossbow` / `/cttgun migratecrossbow`
 
-- **用途**：把旧版弩弹匣物品上的 `cmag` 数据迁移到新体系 `sertraline_data.mag.ammo`。
+- **用途**：把旧版弩弹匣物品上的 `cmag` 数据迁移到新体系 `sertraline_data.mag.ammo`（实现位于 `GunMigration.kt`）。
 - **命名说明**：Kotlin 属性名为 `migrate`，字面量因此是 `migrate`；`@CommandBody(permission = PERMISSION, aliases = ["migrate-crossbow", "migratecrossbow"])` 提供 kebab-case 写法（源码注释说明：Kotlin 属性名不能带 `-`）。
 - **参数**：
 
@@ -214,7 +216,7 @@
 
 ### `/cttgun repairarmor`
 
-- **用途**：维修主手那件已登记的护甲。
+- **用途**：维修主手那件已登记的护甲（实现位于 `ArmorRepair.kt`，命令注册仍在 `GunDebugCommand`）。
 - **参数**：无。
 - **权限**：`chotentech.command.gun`。
 - **执行者要求**：**仅玩家**。
@@ -230,12 +232,14 @@
 
 ## 备注 / 注意事项
 
-- **不会重载配置**：`/cttgun reload` 是「瞬间换弹」，不是重载。改物品配置后一直要执行 `/ctt reload` 才能让 `GunRegistry` 重建（`info` / `give` / `fill` 的提示消息里反复强调这一点）。
+- **不会重载配置**：`/cttgun instantreload`（旧名 `reload`）是「瞬间换弹」，不是重载。改物品配置后一直要执行 `/ctt reload` 才能让 `GunRegistry` 重建（`info` / `give` / `fill` 的提示消息里反复强调这一点）。
 - **`/ctt gun` 与 `/cttgun` 是同一对象**：两者权限、子指令完全一致；`/ctt gun` 那条路径上权限由 `MainCommand` 的 `@CommandBody(permission = "chotentech.command.gun")` 再声明一次。
-- **`give` / `fill` / `state` / `reload` / `menu` / `armor` / `repairarmor` 都要求玩家**：源码里是运行期 `sender as? Player` 判断，控制台执行会收到红字提示而不是框架报错。
+- **`give` / `fill` / `state` / `instantreload` / `menu` / `armor` / `repairarmor` 都要求玩家**：源码里是运行期 `sender as? Player` 判断，控制台执行会收到红字提示而不是框架报错。
 - **`migrate` 是全局操作**：作用于所有在线玩家；默认 dry-run，务必先不加 `--apply` 看统计。离线玩家不在扫描范围内。
 - **`fill` 的 count 上限**：`GunInstance.setMagAmmo` 将发数限制在 `0..256`，命令层不做额外提示，实际写入数会以返回值为准。
 - **`give` 的数量上限**：`36 * 64 = 2304`，超出被静默裁剪。
 - **自动补全不区分段落**：`sertraline_id` / `ammo_id` 的建议均来自 `GunRegistry.allIds()`（五段合一），所以 `fill` 的补全里也会出现枪械 ID，输入错误时由运行期校验兜底。
 - **`repairarmor` 只修到 50%**：成功消息明确写「护甲已修至 50%」，且要求维修前耐久为 0。
 - 补全列表来自 `GunRegistry`，注册表为空（未 `/ctt reload`）时补全与校验都会失败。
+- **配置告警**：`/ctt reload` 时枪械配置的解析 / 校验错误（缺必要字段、数值非法或为 NaN/Infinity、未知射击模式、未知配件槽位、配件未知属性键、`ammo` 段写配件的弃用写法、跨段引用错误等）以**正式 warning** 输出到控制台，不再需要开启 debug 才能看到。
+- **失效配件**：配件定义被删除或改名后，改装菜单（`/cttgun menu` → 改装）会把该槽位显示为「失效配件」，点击即可强制卸下（**不返还物品**，控制台记录 warning）；属性计算时自动忽略失效配件。

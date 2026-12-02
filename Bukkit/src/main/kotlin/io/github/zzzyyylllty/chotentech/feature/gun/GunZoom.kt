@@ -12,8 +12,6 @@ import org.bukkit.Bukkit
 import org.bukkit.GameMode
 import org.bukkit.attribute.Attribute
 import org.bukkit.entity.Player
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
@@ -44,31 +42,22 @@ object GunZoom : PacketListener {
     /** 缩放倍数上限，防止 `zoom` 配得过大导致画面完全黑屏。 */
     private const val MAX_ZOOM = 20.0
 
-    /**
-     * 上次下发的 `fovModifier`（uuid → 值）。
-     *
-     * 用来做「值没变就不发包」的去重：`refresh` 每秒都会调一次，而每发一个 Abilities 包
-     * 客户端都会重算视野，数值在临界点上来回抖时会变成肉眼可见的「视角抽动」。
-     */
-    private val lastSent = ConcurrentHashMap<UUID, Float>()
+    // 运行时数据都在 [PlayerGunSession] 里（随会话一次清掉）：
+    // - `zoom`：当前缩放倍数（ADS 真值 `state.ads` 的副作用缓存，包线程会读）；
+    // - `lastSentFov`：上次下发的 `fovModifier`，做「值没变就不发包」的去重 ——
+    //   `refresh` 每秒都会调一次，而每发一个 Abilities 包客户端都会重算视野，
+    //   数值在临界点上来回抖时会变成肉眼可见的「视角抽动」；
+    // - `cachedSpeed`：最近一次在主线程读到的 `MOVEMENT_SPEED`（FOV 公式的输入）。
+    //   [onPacketSend] 跑在 netty 线程，**不能**在那里调 `Bukkit.getPlayer` / 读属性：
+    //   属性随时可能被其它插件并发改写，跨线程读取会抛异常（又被空 catch 吞掉，表现为
+    //   「这个包没生效、缩放被打回原状」）。改为主线程算好缓存、包线程只做算术。
+    // 这三个字段都是 `@Volatile`，会话表是 ConcurrentHashMap。
 
     /** 判定「值没变」的阈值。 */
     private const val FOV_EPSILON = 0.01f
 
     /** 1.0（含）以下视为「不缩放」。 */
     private const val NO_ZOOM = 1.0001
-
-    /** uuid → 当前缩放倍数（>1 才生效）。 */
-    private val zooming = ConcurrentHashMap<UUID, Double>()
-
-    /**
-     * uuid → 最近一次在主线程读到的 `MOVEMENT_SPEED`（FOV 公式的输入）。
-     *
-     * [onPacketSend] 跑在 netty 线程，**不能**在那里调 `Bukkit.getPlayer` / 读属性：
-     * 属性随时可能被其它插件并发改写，跨线程读取会抛异常（又被空 catch 吞掉，表现为
-     * 「这个包没生效、缩放被打回原状」）。改为主线程算好缓存、包线程只做算术。
-     */
-    private val cachedSpeed = ConcurrentHashMap<UUID, Double>()
 
     private var registeredListener: PacketListenerCommon? = null
 
@@ -94,6 +83,15 @@ object GunZoom : PacketListener {
     }
 
     fun shutdown() {
+        // 退出前把所有人的视野还原，避免关服时客户端停在被放大的状态。
+        // 必须在 `available = false` 之前：[send] 在不可用时直接 return，顺序反了就一个包都发不出去。
+        for (session in PlayerGunSessions.all()) {
+            if (session.zoom <= NO_ZOOM) continue
+            val player = Bukkit.getPlayer(session.uuid) ?: continue
+            session.zoom = 0.0
+            session.lastSentFov = Float.NaN
+            send(player, 0f)
+        }
         registeredListener?.let {
             try {
                 PacketEvents.getAPI().eventManager.unregisterListener(it)
@@ -102,18 +100,13 @@ object GunZoom : PacketListener {
         }
         registeredListener = null
         available = false
-        // 退出前把所有人的视野还原，避免关服时客户端停在被放大的状态
-        for (uuid in ArrayList(zooming.keys)) {
-            val player = Bukkit.getPlayer(uuid) ?: continue
-            zooming.remove(uuid)
-            send(player, 0f)
-        }
     }
 
     fun isAvailable(): Boolean = available
 
     /** 当前缩放倍数（1.0 = 未瞄准）。 */
-    fun zoomOf(player: Player): Double = zooming[player.uniqueId] ?: 1.0
+    fun zoomOf(player: Player): Double =
+        PlayerGunSessions.peek(player)?.zoom?.takeIf { it > NO_ZOOM } ?: 1.0
 
     fun isZooming(player: Player): Boolean = zoomOf(player) > NO_ZOOM
 
@@ -130,18 +123,24 @@ object GunZoom : PacketListener {
             return
         }
         val clamped = zoom.coerceAtMost(MAX_ZOOM)
-        zooming[player.uniqueId] = clamped
-        send(player, modifierFor(player, clamped))
+        val session = PlayerGunSessions.of(player)
+        // 先算好移速缓存再挂 zoom：包线程看到 zoom 时 cachedSpeed 一定已经就绪
+        val modifier = modifierFor(player, session, clamped)
+        session.zoom = clamped
+        send(player, modifier)
     }
 
     /** 退出缩放（把 `fovModifier` 写回 0 = 原版视野）。 */
     fun clear(player: Player) {
-        cachedSpeed.remove(player.uniqueId)
-        if (zooming.remove(player.uniqueId) == null) return
+        val session = PlayerGunSessions.peek(player) ?: return
+        val wasZooming = session.zoom > NO_ZOOM
+        session.zoom = 0.0
+        session.cachedSpeed = 0.0
+        if (!wasZooming) return
         // 退出必须强制发一次 0，不能被「值没变」的去重挡掉
-        lastSent.remove(player.uniqueId)
+        session.lastSentFov = Float.NaN
         send(player, 0f)
-        lastSent.remove(player.uniqueId)
+        session.lastSentFov = Float.NaN
     }
 
     /**
@@ -151,8 +150,10 @@ object GunZoom : PacketListener {
      * 补偿系数必须一起重算，否则缩放倍数会跟着漂。
      */
     fun refresh(player: Player) {
-        val zoom = zooming[player.uniqueId] ?: return
-        send(player, modifierFor(player, zoom))
+        val session = PlayerGunSessions.peek(player) ?: return
+        val zoom = session.zoom
+        if (zoom <= NO_ZOOM) return
+        send(player, modifierFor(player, session, zoom))
     }
 
     // ==================== 计算 ====================
@@ -163,7 +164,7 @@ object GunZoom : PacketListener {
      * `2 / zoom - 1 == 0`（即 `zoom == 2`）时返回 `Infinity`：客户端在这种极端值下等效于
      * 「除数无穷大」，正好对应 2 倍视野压缩。
      */
-    private fun modifierFor(player: Player, zoom: Double): Float {
+    private fun modifierFor(player: Player, session: PlayerGunSession, zoom: Double): Float {
         val movementSpeed = try {
             player.getAttribute(Attribute.MOVEMENT_SPEED)?.value ?: 0.1
         } catch (_: Throwable) {
@@ -171,7 +172,7 @@ object GunZoom : PacketListener {
         }
         val speed = if (movementSpeed > 1e-6) movementSpeed else 0.1
         // 主线程顺手把移速缓存下来，供包线程使用（见 [cachedSpeed]）。
-        cachedSpeed[player.uniqueId] = speed
+        session.cachedSpeed = speed
         return modifierOf(speed, zoom)
     }
 
@@ -190,11 +191,16 @@ object GunZoom : PacketListener {
         if (!available) return
         // 值没变就不发包：`refresh` 每秒都会调一次，而 Abilities 包每发一次客户端都会重算视野，
         // 数值在临界点抖动时会表现成「视角/视野一直抽动」。
-        val previous = lastSent[player.uniqueId]
-        if (previous != null && abs(previous - fovModifier) <= FOV_EPSILON) return
+        val session = PlayerGunSessions.peek(player)
+        val previous = session?.lastSentFov ?: Float.NaN
+        if (!previous.isNaN() && abs(previous - fovModifier) <= FOV_EPSILON) return
         try {
+            // 第一个字段是玩家 **abilities** 的无敌位（创造 / 旁观为 true），
+            // 不是实体的 `isInvulnerable`（/data 设的那个 Invulnerable 标签，跟能力无关）。
+            // 以前用错了：生存玩家被插件设成实体无敌时，客户端会被告知「拥有创造式无敌」。
+            val abilityInvulnerable = player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR
             val wrapper = WrapperPlayServerPlayerAbilities(
-                player.isInvulnerable,
+                abilityInvulnerable,
                 player.isFlying,
                 player.allowFlight,
                 player.gameMode == GameMode.CREATIVE,
@@ -202,7 +208,7 @@ object GunZoom : PacketListener {
                 fovModifier,
             )
             PacketEvents.getAPI().playerManager.sendPacket(player, wrapper)
-            lastSent[player.uniqueId] = fovModifier
+            session?.lastSentFov = fovModifier
         } catch (e: Throwable) {
             devLog("[Gun] 下发 FOV 失败: ${e.message}")
         }
@@ -213,9 +219,12 @@ object GunZoom : PacketListener {
     override fun onPacketSend(event: PacketSendEvent) {
         if (event.packetType != PacketType.Play.Server.PLAYER_ABILITIES) return
         val uuid = event.user.uuid ?: return
-        val zoom = zooming[uuid] ?: return
+        val session = PlayerGunSessions.peek(uuid) ?: return
+        val zoom = session.zoom
+        if (zoom <= NO_ZOOM) return
         // 包线程：只用缓存值做算术，不碰 Bukkit / 属性 / 玩家对象。
-        val speed = cachedSpeed[uuid] ?: return
+        val speed = session.cachedSpeed
+        if (speed <= 0.0) return
         try {
             val wrapper = WrapperPlayServerPlayerAbilities(event)
             wrapper.fovModifier = modifierOf(speed, zoom)

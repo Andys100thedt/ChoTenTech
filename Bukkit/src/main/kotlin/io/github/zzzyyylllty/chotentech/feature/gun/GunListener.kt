@@ -279,6 +279,10 @@ object GunListener {
         )
         if (gun == null) return
         event.isCancelled = true
+        // 只有**被丢的就是主手那把枪**才换弹。
+        // 背包界面里对别的枪按 Q（或拖出窗口）同样会走到这里：以前不分青红皂白给主手枪起换弹读条。
+        val droppedInstance = GunInstance.read(dropped ?: return)?.instanceId.orEmpty()
+        if (!isMainHandGun(player, gun, droppedInstance)) return
         val sneaking = player.isSneaking
         submit(delay = 1, async = false) {
             if (!player.isOnline) return@submit
@@ -288,6 +292,8 @@ object GunListener {
                 sendActionBar(player, "<#E08A98>枪不在主手，换弹已取消")
                 return@submit
             }
+            // 放回来的必须还是被丢的那一把（实例一致），否则不替别的枪换弹
+            if (droppedInstance.isNotEmpty() && GunInstance.read(held)?.instanceId != droppedInstance) return@submit
             devLog("[Gun] drop → ${if (sneaking) "快速换弹" else "标准换弹"} (${gun.id})")
             if (sneaking) {
                 GunAction.reloadFast(player, held)
@@ -295,6 +301,27 @@ object GunListener {
                 GunAction.reloadStandard(player, held)
             }
         }
+    }
+
+    /**
+     * 被丢的枪是不是「主手那把」。
+     *
+     * - 快捷栏 Q：Paper 先把物品从选中格摘掉再抛事件，此刻主手是**空的**，
+     *   只能和 tick 循环记下的手持身份（[GunStateManager.heldIdentity]）比；
+     * - 背包里丢别的格子：主手还拿着东西，直接和主手的实例 ID 比。
+     *
+     * 旧物品没有实例 ID 时退回按枪种比，且要求主手已空（只认快捷栏 Q 的形态）。
+     */
+    private fun isMainHandGun(player: Player, gun: GunData, droppedInstance: String): Boolean {
+        val main = player.inventory.itemInMainHand
+        if (!main.type.isAir) {
+            if (droppedInstance.isEmpty()) return false
+            if (GunRegistry.gunOf(main) == null) return false
+            return GunInstance.read(main)?.instanceId == droppedInstance
+        }
+        val identity = GunStateManager.heldIdentity(player) ?: return false
+        if (droppedInstance.isEmpty()) return identity.gunId == gun.id && identity.instanceId.isEmpty()
+        return identity.instanceId == droppedInstance
     }
 
     /** 事件里被丢出去的那个物品（`PlayerDropItemEvent#getItem` 可能抛错，统一兜一层）。 */
@@ -419,55 +446,52 @@ object GunListener {
         pickupNoticeTick.clear()
         lastInteractTrace.clear()
         ArmorManager.clearNotices()
-        resyncGuard.clear()
         GunPrompt.clearAll()
     }
 
     // ==================== 切枪 ====================
 
     /**
-     * 正在被我们主动拨回槽位的玩家。
+     * 切栏**判定**（HIGH）：只决定要不要取消，不产生任何副作用。
      *
-     * `setHeldItemSlot` 在 Paper 上不会回打 `PlayerItemHeldEvent`，但部分分支/服务端实现会，
-     * 而那次回打会带着同一把枪再走一遍「体力不足 → 取消」，形成死循环。
-     * 所以帧内 add、赋值、立刻 remove（赋值触发的监听是同步的）。
+     * 出枪要扣手部体力：体力不够就**取消这次切栏**，而不是先切过去再反复提示「无法出枪」。
+     *
+     * 取消后不需要我们自己把客户端拨回原槽：Paper 在 `PlayerItemHeldEvent` 被取消时会立刻回发
+     * `SetHeldSlot`（服务端当前槽）。以前这里还有一个「下一 tick 再 setHeldItemSlot」的兜底，
+     * 但那一 tick 里玩家可能已经正常切到了第三个槽，延迟回拨会把槽位抢回去，已删除。
      */
-    private val resyncGuard = java.util.concurrent.ConcurrentHashMap.newKeySet<UUID>()
-
     @SubscribeEvent(priority = EventPriority.HIGH)
     fun onItemHeld(event: PlayerItemHeldEvent) {
         heldChangeEvents++
         if (event.isCancelled) return
         if (event.newSlot == event.previousSlot) return
         val player = event.player
-        if (player.uniqueId in resyncGuard) return
-        handleItemHeld(event, player)
+        val nextGun = gunAt(player, event.newSlot) ?: return
+        if (!GunAim.canDraw(player)) {
+            event.isCancelled = true
+            GunAim.notifyDrawBlockedFor(player)
+            devLog("[Gun] 体力不足，取消切栏 player=${player.name} gun=${nextGun.id}")
+        }
     }
 
-    private fun handleItemHeld(event: PlayerItemHeldEvent, player: Player) {
+    /**
+     * 切栏**副作用**（MONITOR，忽略已取消）：清状态 + 出枪（扣体力）。
+     *
+     * 放在 MONITOR 是因为别的插件可能在 HIGH 之后取消这次切栏；
+     * 以前在 HIGH 就清状态、扣体力，被别人取消后玩家白掉体力、ADS 也被莫名退出。
+     */
+    @SubscribeEvent(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onItemHeldMonitor(event: PlayerItemHeldEvent) {
+        if (event.newSlot == event.previousSlot) return
+        val player = event.player
         val hadState = GunStateManager.existing(player) != null
-        val next = try {
-            player.inventory.getItem(event.newSlot)
-        } catch (_: Exception) {
-            null
-        }
-        val nextGun = if (next == null) null else GunRegistry.gunOf(next)
+        val nextGun = gunAt(player, event.newSlot)
 
         // 和枪械无关的切栏（空手 ↔ 方块）直接放过，别每次都去清状态 / 改模型
         if (!hadState && nextGun == null) return
 
-        if (nextGun != null) {
-            // 出枪要扣手部体力：体力不够就**取消这次切栏**，把槽位拨回原处，
-            // 而不是先切过去再反复提示「无法出枪」。判定在扣体力之前完成，不会白扣。
-            if (!GunAim.canDraw(player)) {
-                event.isCancelled = true
-                hardResync(player, event.previousSlot)
-                GunAim.notifyDrawBlockedFor(player)
-                return
-            }
-        }
-
         // 切枪后后坐 / 瞄准 / 热量镜像都不该跨枪继承，先无条件清状态
+        // （此刻主手还是旧物品，clear 会把旧枪的模型写回 general）
         GunStateManager.clear(player)
 
         if (nextGun != null) {
@@ -476,26 +500,13 @@ object GunListener {
         }
     }
 
-    /**
-     * 把客户端的选中槽位拨回 [slot]。
-     *
-     * 取消事件只会让**服务端**不切槽；客户端的选中格早在新物品上了，于是双方错位
-     * （玩家以为拿着枪，服务端还在用旧物品结算）。所以下一 tick 主动发一次 `SetHeldItem`。
-     *
-     * 注意**不能**加 `heldItemSlot != slot` 这类「值相同就跳过」的判断：取消事件之后
-     * 服务端的 slot 本来就还是 [slot]，那样写等于一次都不纠正，正是这个功能要修的病。
-     */
-    private fun hardResync(player: Player, slot: Int) {
-        submit(delay = 1, async = false) {
-            if (!player.isOnline) return@submit
-            try {
-                resyncGuard.add(player.uniqueId)
-                player.inventory.heldItemSlot = slot
-            } catch (_: Exception) {
-            } finally {
-                resyncGuard.remove(player.uniqueId)
-            }
-        }
+    private fun gunAt(player: Player, slot: Int): GunData? {
+        val item = try {
+            player.inventory.getItem(slot)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return GunRegistry.gunOf(item)
     }
 
     // ==================== 下线 / 死亡 / 换世界 ====================
@@ -503,12 +514,12 @@ object GunListener {
     @SubscribeEvent
     fun onQuit(event: PlayerQuitEvent) {
         val player = event.player
-        GunStateManager.clear(player)
+        // 下线：清状态，连同按实例暂存的过热惩罚一起丢掉
+        GunStateManager.forget(player)
         pickupNoticeTick.remove(player.uniqueId)
         ArmorManager.clearNotice(player)
         // 这两个表都是按 UUID 记的：不清就会随「历史上见过的玩家数」一直涨
         GunPrompt.forget(player)
-        resyncGuard.remove(player.uniqueId)
         lastInteractTrace.remove(player.uniqueId)
         // 手部体力的「最后一次消耗时间」也是按 UUID 记的，下线一起清
         io.github.zzzyyylllty.chotentech.data.HandStamina.forget(player)
@@ -520,6 +531,11 @@ object GunListener {
 
     @SubscribeEvent
     fun onDeath(event: PlayerDeathEvent) {
+        // 掉落物此刻已经从背包里收集出来了：把其中的枪逐个写回 general 模型，
+        // 否则地上的枪会带着 aiming / reload / shoot 模型（主手那把由 clear 处理，适用于保留背包）。
+        for (drop in event.drops) {
+            GunModel.restoreGeneral(drop)
+        }
         GunStateManager.clear(event.entity)
     }
 

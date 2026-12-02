@@ -110,17 +110,23 @@ penetration:
 # ---------------------------------------------------------------------
 # 过热（P3：四档闭环）
 #   档位：0 安全 / 1 轻微 / 2 过热 / 3 严重
+#   判定按「当前热量 ÷ 该枪热量容量 × 100」：tier-* 是**占容量的百分比**（0~100，须递增）。
+#   容量 100 时与按绝对值判定等价；容量 300 的枪要到 240 热量才进严重档。
+#   capacity / per-shot / cool-per-tick 是全局缺省：gun 段缺 heatCapacity / heatPerShot /
+#   heatCoolPerTick（或写了非正数）时取这里的值。
+#   注意：gun 段键名是 camelCase（Sertraline 物品配置），本文件键名是 kebab-case，
+#   两套风格历史原因并存，为兼容现有配置不改名。
 #   射速：shotInterval = round(1200 / (fireRate * rate-mult[档位]))
 #   严重档：进入时强制停火 severe-stop-ms 毫秒（"强制停火" 提示 + 冒烟）
 #   触顶：heat >= capacity 时锁定扳机，降到 capacity * unlock-ratio 以下才解锁
 # ---------------------------------------------------------------------
 heat:
-  capacity: 100.0         # 热量上限（缺省值，枪械可单独配置）
-  per-shot: 5.0           # 每发增加（缺省值）
-  cool-per-tick: 0.06     # 每 tick 冷却（缺省值）
-  tier-mild: 40.0         # 温热档起点
-  tier-hot: 60.0          # 过热档起点
-  tier-severe: 80.0       # 严重档起点（进入即强制停火）
+  capacity: 100.0         # 热量上限（gun 段缺 heatCapacity 时的缺省值）
+  per-shot: 5.0           # 每发增加（gun 段缺 heatPerShot 时的缺省值）
+  cool-per-tick: 0.06     # 每 tick 冷却（gun 段缺 heatCoolPerTick 时的缺省值）
+  tier-mild: 40.0         # 轻微档起点（占容量 %）
+  tier-hot: 60.0          # 过热档起点（占容量 %）
+  tier-severe: 80.0       # 严重档起点（占容量 %，进入即强制停火）
   severe-stop-ms: 2000    # 严重档强制停火时长（毫秒，与 forcedStopUntil 同单位）
   unlock-ratio: 0.6       # 触顶后需冷却到 capacity * 该比例以下才解锁（0.6 = 60%）
   rate-mult: [1.0, 0.95, 0.85, 0.7]   # 四档射速系数（安全 / 轻微 / 过热 / 严重）
@@ -222,3 +228,56 @@ magazine:
   interrupt-distance: 2.0 # 读条动作允许的最大**水平**位移（格），超过即中断；0 = 不因移动中断
   # 注意：`repair-materials` 已下线 —— 「排障」不再消耗任何材料，材料表也不再被代码读取。
   # 旧配置里留着这一节不会报错，但也不会生效（启动时若发现未读键会打一条 devLog）。
+
+# ---------------------------------------------------------------------
+# 战斗手感常数（以前写死在代码里；默认值 = 搬家前的写死值，删掉整段行为不变）
+#   读取失败 / 非数字 / 超出合理范围时回落默认值，并在控制台打出 WARN。
+# ---------------------------------------------------------------------
+combat:
+  crit-multiplier: 1.5          # 暴击伤害倍率
+  invulnerability:
+    # 同一次开火（霰弹的多颗弹丸）之间永远跳过原版无敌帧；
+    # true：同一射手上一枪留下的无敌帧也跳过（连发武器每发都能结算）；
+    # 其它来源（近战 / 怪物 / 别的射手 / 摔落……）造成的无敌帧始终保留。
+    same-shooter-bypass: true
+  jam:
+    severe-ratio: 0.05          # 卡壳后升级为严重故障（需排障）的概率
+    wear-factor: 2.0            # 耐久见底时卡壳率额外倍数：1 + (1 - 耐久比) * 该值
+  wear:
+    penetration-factor: 0.5     # 每发磨损 = wear.per-shot * (1 + 穿甲/100 * 该值)
+    worn-per-shot: 0.001        # 每发累积的老化度（0~1）
+  durability:
+    spread-penalty: 0.6         # 耐久见底散布放大：1 + (1 - 耐久比) * 该值
+    recoil-penalty: 0.3         # 耐久见底后坐放大：1 + (1 - 耐久比) * 该值
+    speed-floor: 0.85           # 弹速倍率 = 该值 + (1 - 该值) * 耐久比
+  spread:
+    burst-per-shot: 0.03        # 连发每发增加的散布比例
+    burst-max: 1.5              # 连发散布倍率上限
+  recoil:
+    ads-multiplier: 0.7         # 瞄准时后坐倍率
+    velocity-cap: 12.0          # 后坐速度上限（度/tick），与 recoil.max-accumulation（累积偏移上限）分开
+  fire:
+    max-shots-per-tick: 4       # 一 tick 内最多结算几发（射速 > 1200 发/分钟时才会一 tick 多发）
+  melee:
+    cone-dot: 0.82              # 损坏枪械近战的视线锥余弦阈值（cos 35° ≈ 0.82，越大越窄）
+  armor:
+    # 穿甲比 penRatio = 子弹穿甲 / 护甲有效等级
+    pierce-min-ratio: 0.35      # 低于它击穿概率为 0
+    pierce-span: 0.9            # 击穿概率 = (penRatio - min) / span
+    pierce-guaranteed-ratio: 1.25  # 达到它必定击穿
+    pierced-max-reduction: 0.5  # 击穿后伤害 = raw * (1 - def/(def+ref) * 该值)
+    pierced-defense-ref: 100.0
+    # 未击穿时的漏伤比例：防御越高漏得越少、穿甲越接近击穿漏得越多，最后夹在 [min, max]
+    #   leak = base * (1 + (defense-pivot - 有效防御)/100 * defense-weight)
+    #               * (1 + (penRatio - penetration-pivot) * penetration-weight)
+    blocked-leak:
+      base: 0.2
+      min: 0.05
+      max: 0.4
+      defense-pivot: 25.0
+      defense-weight: 0.5
+      penetration-pivot: 0.8
+      penetration-weight: 0.4
+    pierced-durability-mult: 1.2   # 击穿时护甲耐久损耗倍率
+    crit-durability-mult: 1.1      # 暴击时护甲耐久损耗倍率
+    penetration-durability-factor: 0.5  # 护甲耐久损耗 *= 1 + penRatio * 该值

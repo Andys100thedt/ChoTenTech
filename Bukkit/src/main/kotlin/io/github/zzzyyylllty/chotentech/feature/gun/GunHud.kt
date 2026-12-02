@@ -6,6 +6,7 @@ import io.github.zzzyyylllty.chotentech.util.minimessage.mmPlainUtil
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import net.kyori.adventure.audience.Audience
 import org.bukkit.entity.Player
+import org.bukkit.inventory.ItemStack
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -32,12 +33,31 @@ import kotlin.math.roundToInt
  */
 object GunHud {
 
+    /**
+     * 立即刷新一次（读条 / 菜单等外部改动之后调用）：会重新读一次物品 NBT。
+     */
     fun update(player: Player) {
         val snapshot = GunStateManager.heldGunSnapshot(player) ?: return
         val held = snapshot.item
         val gun = snapshot.gun
-        val state = GunInstance.readEnsured(held, gun, AddonManager.effectiveAttributes(gun, held)) ?: return
+        val effective = AddonManager.effectiveAttributes(gun, held)
+        val state = GunInstance.readEnsured(held, gun, effective) ?: return
+        render(player, held, gun, state, effective.durability)
+    }
 
+    /**
+     * 1 tick 循环用：直接用本 tick 已经解析好的 [state]，不再重读 NBT。
+     */
+    fun update(player: Player, held: ItemStack, gun: GunData, state: GunState) {
+        val maxDurability = try {
+            AddonManager.effectiveAttributes(gun, held).durability
+        } catch (_: Exception) {
+            gun.attributes.durability
+        }
+        render(player, held, gun, state, maxDurability)
+    }
+
+    private fun render(player: Player, held: ItemStack, gun: GunData, state: GunState, maxDurability: Double) {
         val magazineSize = state.magAmmo.size
         val hasMag = state.mag.isNotEmpty()
         val configuredCapacity = GunRegistry.mag(state.mag)?.capacity
@@ -48,11 +68,12 @@ object GunHud {
         val chamber = if (state.chamber > 0) 1 else 0
         // 用内存镜像算档位：镜像里有「已冷却到但还没落盘」的进度，
         // 直接读 NBT 会让 HUD 落后一档（枪已经凉了，界面还显示危险）。
-        val tier = GunSettings.heatTier(GunStateManager.currentHeat(player, gun, state))
+        // 档位按「占该枪容量的百分比」算（契约 1）
+        val tier = GunHeatTracker.tierOf(gun, GunStateManager.currentHeat(player, gun, state))
         val stamina = player.getData()?.handStamina ?: 0.0
         val action = GunAction.snapshot(player)
 
-        val name = gunName(player, gun)
+        val name = gunName(held, gun)
         // 没有弹匣（`mag` 为空）时不显示 `0/0`，直接给「无弹匣」——比数字更好读
         // 每种颜色都用同名闭合标签，避免 MiniMessage 标签不匹配
         val ammoText = when {
@@ -79,7 +100,7 @@ object GunHud {
             } else {
                 append("热量 ").append(heatTierColored(tier)).append(" <gray>|</gray> ")
             }
-            append("耐久 ").append(durabilityText(AddonManager.effectiveAttributes(gun, held).durability, state.durability)).append(" <gray>|</gray> ")
+            append("耐久 ").append(durabilityText(maxDurability, state.durability)).append(" <gray>|</gray> ")
             append("模式 ").append(GunAction.fireModeName(gun, state.fireMode)).append(" <gray>|</gray> ")
             append("体力 ").append(fmt(stamina))
             append(jam)
@@ -149,16 +170,19 @@ object GunHud {
     // ==================== 名称 ====================
 
     /**
-     * 显示名优先取物品自身的 MiniMessage 名称（纯文本化后套 `<gold>`），
-     * 取不到就用 Sertraline ID。
+     * 显示名（纯文本化后套 `<gold>`），取不到就用 Sertraline ID。
      *
-     * **必须剥掉耐久后缀**：[GunNameplate] 会把 `[873/1000]` 写进物品名，
-     * 不剥的话 HUD 就会显示成 `OFN-12手枪 [873/1000] | 7/8 | ... | 耐久 87%`，
-     * 既有重复信息，又因为整段被 `<gold>` 包住而丢掉后缀原本的红黄绿配色。
+     * 优先读 [GunNameplate] 存在 PDC 里的**基础名**（不含耐久后缀）：
+     * 以前是先读带 `[873/1000]` 后缀的显示名、再用正则剥掉，后缀格式一改（`nameplate.format`）就剥不干净。
+     * 没有基础名的物品（名称功能关闭 / 还没渲染过）退回读显示名，并兜底剥一次后缀。
      */
-    private fun gunName(player: Player, gun: GunData): String {
+    private fun gunName(held: ItemStack, gun: GunData): String {
         try {
-            val meta = player.inventory.itemInMainHand.itemMeta
+            GunNameplate.storedBaseName(held)?.let { base ->
+                val plain = mmPlainUtil.serialize(mmUtil.deserialize(base.legacyToMiniMessage())).trim()
+                if (plain.isNotEmpty()) return plain
+            }
+            val meta = held.itemMeta
             if (meta != null) {
                 val component = meta.displayName()
                 if (component != null) {

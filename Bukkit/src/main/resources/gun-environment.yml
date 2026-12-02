@@ -18,6 +18,16 @@
 #   recoilV            垂直后坐
 #   recoilH            水平后坐
 #
+# 另外还可以修正这些开火参数（不在枪械属性里，开火时直接套用）：
+#   heatPerShot        每发增加的热量
+#   heatCoolPerTick    每 tick 散热（GunShoot.effectiveGunFor 提供给热量冷却使用）
+#   jamChance          卡壳率（百分比，0~100）
+#   wear               每发耐久磨损（乘加在 wear.per-shot 的计算结果上）
+#   staminaCost        每发手部体力消耗（乘加在 stamina.shot-cost 的计算结果上）
+#
+# multiply 写 0 或负数没有意义，会被忽略并在控制台打出 WARN；写了不支持的键同样会告警。
+# 本文件在枪械配置重载时一并重读（解析结果按层级缓存，开火时不再逐项读配置）。
+#
 # durability（最大耐久）**永远不吃环境修正**：它会被写进物品 NBT
 # （GunInstance.readEnsured），让同一把枪在不同层级的最大耐久来回跳会导致
 # 实例数据前后不一致。barrelLength 涉及弹道几何，同理不动。

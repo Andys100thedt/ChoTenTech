@@ -83,27 +83,39 @@ object GunDialog {
  * ### 为什么需要它
  * Paper 的 `Dialog` 是**纯客户端界面**：服务端只发一个 `ClientboundShowDialogPacket`
  * （`ServerPlayer#openDialog` 不动 `containerMenu`，`getOpenInventory()` 仍然是玩家自己的
- * CRAFTING 视图）。而 [GunAction] 的中断判定只认「我们自己的**箱子**菜单」
+ * CRAFTING 视图）。而 [TimedActionRunner] 的中断判定只认「我们自己的**箱子**菜单」
  * （`CTGunMenuHolder`），不认对话框 —— 于是**对话框开着时跑读条会被判成「打开了其它界面」**。
  *
  * 弹匣对话框（[MagDialog]）正是这个场景：它点完**不关**，`一键退空 / 一键压满`
  * 要连读好几发，全程对话框都在屏幕上，于是第一发之后的每一步都会被误判打断。
  *
- * 所以这里记一笔「我们自己弹过对话框」，让中断判定把它当自家界面豁免：
- * - 玩家真的打开了别的容器 → [GunListener] 的 `InventoryOpenEvent` 立刻作废登记；
+ * 所以这里记一笔「我们自己弹过对话框」，让中断判定把它当自家界面豁免。作废信号（尽量用可靠信号）：
+ * - **ESC 关闭**：两个对话框都配了 `exit_action`（「关闭」按钮），而原版规定 ESC 也走 exit_action，
+ *   于是 ESC 会回调到 `closeQuietly` → [forget]，这是最可靠的信号；
+ * - 点了枪械对话框的按钮（`afterAction = CLOSE`，对话框随之关闭）→ 立即 [forget]；
+ * - 玩家真的打开了别的容器 → [GunListener] 的 `InventoryOpenEvent` 立刻作废；
  * - 切枪 / 死亡 / 退出 / 换世界 → [GunStateManager.clear] 作废；
- * - 超过 [TTL_MS] 没再弹过（极端情况漏了事件）→ 自动作废，避免表无限增长。
+ * - 兜底：超过 [TTL_MS] 没有任何对话框交互 → 自动作废。弹匣对话框的每次点击 / 重开都会 [mark]，
+ *   批量连读的每一步会 [touch]，所以正常使用中不会过期。
  */
 internal object GunDialogSessions {
 
-    /** 登记有效期（毫秒）：只做防泄漏兜底，正常靠事件作废。 */
-    private const val TTL_MS = 5 * 60 * 1000L
+    /**
+     * 登记有效期（毫秒）：只做兜底。以前是 5 分钟，ESC 漏掉信号时豁免能残留很久；
+     * 现在缩到 60 秒，并由点击 / 重开 / 批量步续期。
+     */
+    private const val TTL_MS = 60 * 1000L
 
     private val shownAt = java.util.concurrent.ConcurrentHashMap<UUID, Long>()
 
-    /** 记下「刚给这个玩家弹过对话框」。 */
+    /** 记下「刚给这个玩家弹过对话框 / 玩家刚在对话框上点过按钮」。 */
     fun mark(player: Player) {
         shownAt[player.uniqueId] = System.currentTimeMillis()
+    }
+
+    /** 若登记仍有效则续期（不会凭空创建登记：玩家已 ESC 关掉的对话框不能被续活）。 */
+    fun touch(player: Player) {
+        if (isShown(player)) mark(player)
     }
 
     /** 当前是否还算「我们自己的对话框开着」。 */
@@ -154,7 +166,7 @@ private object GunDialogImpl {
 
         val title = mmUtil.deserialize("<gold>武器操作</gold> <#6E7A8C>·</#6E7A8C> <#F2F5FA>$name</#F2F5FA>")
         val bodies = buildBodies(player, held, gun, state, capacity)
-        val buttons = buildButtons(player, gun, state, capacity)
+        val buttons = buildButtons(player, held, gun, state)
         val exit = ActionButton.builder(mmUtil.deserialize("<#E08A98>关闭</#E08A98>"))
             .tooltip(mmUtil.deserialize("<#A9B4C3>关掉这个界面，回到游戏"))
             .width(BUTTON_WIDTH)
@@ -207,7 +219,7 @@ private object GunDialogImpl {
 
         bodies += DialogBody.plainMessage(mmUtil.deserialize(statusText(player, held, gun, state, capacity)), BODY_WIDTH)
 
-        val snapshot = GunAction.snapshot(player)
+        val snapshot = TimedActionRunner.snapshot(player)
         val footer = if (snapshot != null) {
             "<#8FD4A6>进行中：</#8FD4A6><#EFDF8F>${snapshot.type.label} ${snapshot.percent}%</#EFDF8F>"
         } else {
@@ -233,13 +245,13 @@ private object GunDialogImpl {
             magazineCapacityLore(capacity)
         }
         lines += "<#A9B4C3>膛内 <#F2F5FA>${if (state.chamber > 0) 1 else 0}<#6E7A8C>/</#6E7A8C><#F2F5FA>1"
-        lines += "<#A9B4C3>热量 <#F2F5FA>${GunSettings.heatTierText(GunSettings.heatTier(state.heat))}" +
+        lines += "<#A9B4C3>热量 <#F2F5FA>${GunMenu.heatTierText(gun, state.heat)}" +
             " <#6E7A8C>(${GunMenu.heatPercent(gun, state.heat)}%)"
-        lines += "<#A9B4C3>耐久 <#F2F5FA>${GunMenu.num(state.durability)}" +
-            "<#6E7A8C>/</#6E7A8C><#F2F5FA>${GunMenu.num(AddonManager.effectiveAttributes(gun, held).durability)}" +
+        lines += "<#A9B4C3>耐久 <#F2F5FA>${GunText.num(state.durability)}" +
+            "<#6E7A8C>/</#6E7A8C><#F2F5FA>${GunText.num(AddonManager.effectiveAttributes(gun, held).durability)}" +
             (if (state.durability <= 0.0) " <#E08A98>（损坏）" else "")
         lines += "<#A9B4C3>故障 <#F2F5FA>${GunMenu.jamText(state.jam)}"
-        lines += "<#A9B4C3>射击模式 <#F2F5FA>${GunAction.fireModeName(gun, state.fireMode)}" +
+        lines += "<#A9B4C3>射击模式 <#F2F5FA>${GunMaintenance.fireModeName(gun, state.fireMode)}" +
             " <#6E7A8C>(${gun.modes.joinToString(" / ").ifEmpty { "SEMI" }})"
         lines += "<#A9B4C3>已装配件 <#F2F5FA>${GunMenu.addonsText(player, held)}"
         // 用真正的换行符而不是 <newline> 标签：MiniMessage 会把字面换行原样保留，
@@ -249,105 +261,17 @@ private object GunDialogImpl {
 
     // ==================== 按钮 ====================
 
-    private fun buildButtons(
-        player: Player,
-        gun: GunData,
-        state: GunState,
-        capacity: Int,
-    ): List<ActionButton> {
-        val reloadCandidate = GunAction.findReloadCandidate(player, gun)
-        val isBroken = state.durability <= 0.0
-        val canReload = reloadCandidate != null && !isBroken && state.jam < 2
-        val canRemoveMag = state.mag.isNotEmpty()
-        val canBolt = state.jam == 1
-        val needsFix = GunAction.needsFix(state)
-        val canFireMode = gun.modes.size > 1
-        val canInspectMag = state.mag.isNotEmpty()
-
-        val buttons = mutableListOf<ActionButton>()
-
-        buttons += button(
-            label = "换弹匣",
-            enabled = canReload,
-            enabledTip = "从背包里装上一个匹配口径的弹匣<br>当前备选：${reloadCandidate?.mag?.id ?: "无"}",
-            disabledTip = if (isBroken) "枪械已损坏，无法换弹" else "背包里没有匹配 ${gun.caliber} 的弹匣",
-            player = player,
-        ) { target ->
-            GunAction.reloadStandard(target, target.inventory.itemInMainHand)
+    /** 按钮文案与可用条件全部来自 [GunButtons]（与箱子版同一份定义）。 */
+    private fun buildButtons(player: Player, held: ItemStack, gun: GunData, state: GunState): List<ActionButton> =
+        GunButtons.build(player, held, gun, state).map { spec ->
+            button(
+                label = spec.label,
+                enabled = spec.enabled,
+                enabledTip = spec.lines.joinToString("<br>") { "<#A9B4C3>$it" },
+                disabledTip = spec.disabledReason,
+                player = player,
+            ) { target -> GunButtons.perform(spec.key, target, fromMenu = false) }
         }
-
-        buttons += button(
-            label = "卸下弹匣",
-            enabled = canRemoveMag,
-            enabledTip = "把弹匣（含剩余子弹）收回背包",
-            disabledTip = "枪上没有弹匣",
-            player = player,
-        ) { target ->
-            GunAction.removeMag(target, target.inventory.itemInMainHand)
-        }
-
-        buttons += button(
-            label = if (canBolt) "拉栓（卡壳！）" else "拉栓 / 退膛",
-            enabled = canBolt,
-            enabledTip = "清除卡壳并把一发子弹推进膛",
-            disabledTip = "膛线正常，无需拉栓",
-            player = player,
-        ) { target ->
-            GunAction.bolt(target, target.inventory.itemInMainHand)
-        }
-
-        buttons += button(
-            label = "检视弹仓",
-            enabled = true,
-            enabledTip = if (state.chamber > 0) "膛内有弹" else "空膛",
-            disabledTip = "",
-            player = player,
-        ) { target ->
-            GunAction.inspectChamber(target, target.inventory.itemInMainHand)
-        }
-
-        buttons += button(
-            label = if (needsFix) "排障（修复）" else "排障",
-            enabled = needsFix,
-            enabledTip = "把严重故障降级为卡壳并修到至少 50% 耐久<br>不消耗材料，结束后再拉栓一次",
-            disabledTip = "当前不需要排障",
-            player = player,
-        ) { target ->
-            GunAction.fix(target, target.inventory.itemInMainHand)
-        }
-
-        buttons += button(
-            label = "切换开火模式",
-            enabled = canFireMode,
-            enabledTip = "当前：${GunAction.fireModeName(gun, state.fireMode)}",
-            disabledTip = "该枪械只有一种开火模式",
-            player = player,
-        ) { target ->
-            GunAction.cycleFireMode(target, target.inventory.itemInMainHand)
-        }
-
-        buttons += button(
-            label = "检视弹匣",
-            enabled = canInspectMag,
-            enabledTip = if (canInspectMag) magazineCapacityLore(capacity) else "",
-            disabledTip = "枪上没有弹匣",
-            player = player,
-        ) { target ->
-            GunAction.inspectMag(target, target.inventory.itemInMainHand)
-        }
-
-        buttons += button(
-            label = "武器改装",
-            enabled = true,
-            enabledTip = "配件槽：${gun.addonSlots.joinToString(" / ").ifEmpty { "无" }}",
-            disabledTip = "",
-            player = player,
-        ) { target ->
-            ModMenu.open(target)
-        }
-
-        return buttons
-    }
 
     /**
      * 造一个按钮。
@@ -392,8 +316,10 @@ private object GunDialogImpl {
         action: (Player) -> Unit,
     ) {
         if (!target.isOnline) return
+        // 枪械对话框 afterAction = CLOSE：点了任何按钮对话框都已经关了，登记随之作废
+        GunDialogSessions.forget(target)
         if (!enabled) {
-            if (disabledReason.isNotEmpty()) GunPrompt.show(target, "<#E08A98>✗ $disabledReason")
+            if (disabledReason.isNotEmpty()) GunText.prompt(target, "<#E08A98>✗ $disabledReason")
             return
         }
         // 回调仍要走主线程：对话框回调可能来自网络线程（不同实现不一样，统一转一次最稳）
@@ -401,7 +327,7 @@ private object GunDialogImpl {
             if (!target.isOnline) return@submit
             val held = target.inventory.itemInMainHand
             if (GunRegistry.gunOf(held) == null) {
-                GunPrompt.show(target, "<#E08A98>主手已经不是枪械了")
+                GunText.prompt(target, "<#E08A98>主手已经不是枪械了")
                 return@submit
             }
             try {
@@ -412,11 +338,13 @@ private object GunDialogImpl {
         }
     }
 
+    /** 「关闭」按钮与 ESC（原版 ESC 走 exit_action）都会走到这里。 */
     private fun closeQuietly(player: Player) {
         GunDialogSessions.forget(player)
         try {
             player.closeDialog()
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            devLog { "[Gun] 关闭对话框失败: ${e::class.simpleName}: ${e.message}" }
         }
     }
 }

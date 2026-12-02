@@ -8,21 +8,21 @@ import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.ItemStack
-import java.util.Locale
 
 /** P4 武器改装：点击槽位装入背包首个匹配配件，或卸下当前配件。 */
 object ModMenu {
+
+    /** PlayerInventory 里副手的槽位下标。 */
+    private const val OFFHAND_SLOT = 40
     const val SIZE = 27
     const val SLOT_PREVIEW = 0
     const val SLOT_ATTRIBUTES = 23
     const val SLOT_BACK = 26
-    val SLOT_POSITIONS = linkedMapOf(
-        "MUZZLE" to 10,
-        "SIGHT" to 11,
-        "GRIP" to 12,
-        "MAGWELL" to 14,
-        "STOCK" to 15,
-    )
+    /**
+     * 槽位 → 菜单格子。菜单布局固定为 5 个槽位，槽位集合以 [AddonManager.KNOWN_SLOTS] 为准；
+     * 配置里写了未知槽位（`addonSlots` / `addon.slot`）会在解析时正式告警，而不是静默消失。
+     */
+    val SLOT_POSITIONS: Map<String, Int> = AddonManager.KNOWN_SLOTS.zip(listOf(10, 11, 12, 14, 15)).toMap()
 
     class Holder : CTGunMenuHolder {
         private var backing: Inventory? = null
@@ -60,6 +60,15 @@ object ModMenu {
                     Material.BARRIER, "<#6E7A8C>$slot</#6E7A8C>", listOf("<#E08A98>此枪不支持"),
                 )
                 addon != null && entry != null -> addonIcon(player, addon, entry.level)
+                // 配件定义已删除 / 改名：显示失效并允许强制卸下，避免槽位永久卡死
+                entry != null -> menuItem(
+                    Material.BARRIER, "<#E08A98>$slot · 失效配件</#E08A98>",
+                    listOf(
+                        "<#A9B4C3>配件 <#EFDF8F>${entry.id}<#A9B4C3> 的定义已不存在",
+                        "<#6E7A8C>属性计算已忽略该配件",
+                        "<#DFBD7C>点击强制卸下（不返还物品）",
+                    ),
+                )
                 else -> menuItem(
                     icon(slot), "<#F2F5FA>$slot</#F2F5FA>",
                     listOf("<#A9B4C3>点击从背包装入第一个匹配配件"),
@@ -87,7 +96,14 @@ object ModMenu {
         val success = if (oldEntry != null) {
             val old = GunRegistry.addon(oldEntry.id)
             if (old == null) {
-                menuActionBar(player, "<#E08A98>旧配件已失效，已中止卸下")
+                // 定义已不存在，无法构建返还物：只清 NBT（forceRemoveStale 内部记正式 warning）
+                if (AddonManager.forceRemoveStale(player, held, addonSlot)) {
+                    menuActionBar(player, "<#DFBD7C>已强制卸下失效配件 ${oldEntry.id}（定义已不存在，未返还物品）")
+                    GunHud.update(player)
+                } else {
+                    menuActionBar(player, "<#E08A98>失效配件卸下失败，请联系管理员")
+                }
+                rerender(player)
                 return
             }
             // 先用旧 ID 构建返还物；任何构建失败都发生在 NBT 卸下之前。
@@ -156,7 +172,8 @@ object ModMenu {
     }
 
     private fun findCandidate(player: Player, gun: GunData, slot: String): Pair<Int, ItemStack>? {
-        for (index in 0 until player.inventory.size) {
+        // 36 格背包 + 副手（旧版就能用副手里的配件）；护甲栏不扫，会把身上穿戴的东西当配件吃掉
+        for (index in GunInventorySlots.storageSlots(player.inventory.size) + OFFHAND_SLOT) {
             val item = try { player.inventory.getItem(index) } catch (_: Exception) { null } ?: continue
             if (item.type.isAir) continue
             val addon = GunRegistry.addonOf(item) ?: continue
@@ -194,8 +211,8 @@ object ModMenu {
         val meta = item.itemMeta ?: return item
         val lore = (meta.lore() ?: emptyList()).toMutableList()
         lore += mmUtil.deserialize("<#6E7A8C>槽位 ${addon.slot}")
-        if (addon.zoom != 1.0) lore += mmUtil.deserialize("<#A9B4C3>瞄具倍率 <#EFDF8F>${num(addon.zoom)}x")
-        if (addon.suppressor > 0.0) lore += mmUtil.deserialize("<#A9B4C3>音量倍率 <#EFDF8F>${num(addon.suppressor)}")
+        if (addon.zoom != 1.0) lore += mmUtil.deserialize("<#A9B4C3>瞄具倍率 <#EFDF8F>${GunText.num(addon.zoom)}x")
+        if (addon.suppressor > 0.0) lore += mmUtil.deserialize("<#A9B4C3>音量倍率 <#EFDF8F>${GunText.num(addon.suppressor)}")
         if (addon.thermal) lore += mmUtil.deserialize("<#8FD4A6>热成像")
         lore += mmUtil.deserialize("<#DFBD7C>点击卸下")
         meta.lore(lore)
@@ -218,13 +235,17 @@ object ModMenu {
             "durability" to effective.durability - base.durability,
         )
         val lines = mutableListOf("<#A9B4C3>口径 <#EFDF8F>${gun.caliber}", "<#6E7A8C>当前配件实际差值（已钳制）")
-        for (key in ATTRIBUTE_KEYS) lines += coloredDelta(key, total[key] ?: 0.0)
+        for (key in AddonManager.ATTRIBUTE_KEYS) lines += coloredDelta(key, total[key] ?: 0.0)
+        val stale = AddonManager.staleAddons(held)
+        if (stale.isNotEmpty()) {
+            lines += "<#E08A98>失效配件已忽略: <#EFDF8F>" + stale.entries.joinToString(", ") { "${it.key}=${it.value.id}" }
+        }
         return menuItem(Material.PAPER, "<gold>属性加成</gold>", lines)
     }
 
     private fun coloredDelta(key: String, value: Double): String = when {
-        value > 0.0 -> "<#A9B4C3>$key <green>+${num(value)}</green>"
-        value < 0.0 -> "<#A9B4C3>$key <red>${num(value)}</red>"
+        value > 0.0 -> "<#A9B4C3>$key <green>+${GunText.num(value)}</green>"
+        value < 0.0 -> "<#A9B4C3>$key <red>${GunText.num(value)}</red>"
         else -> "<#6E7A8C>$key ±0"
     }
 
@@ -240,15 +261,4 @@ object ModMenu {
         "MAGWELL" -> Material.HOPPER
         else -> Material.BRICK
     }
-
-    private fun num(value: Double): String {
-        val rounded = Math.round(value * 10.0) / 10.0
-        return if (rounded == rounded.toLong().toDouble()) rounded.toLong().toString()
-        else String.format(Locale.US, "%.1f", rounded)
-    }
-
-    private val ATTRIBUTE_KEYS = listOf(
-        "machineEfficiency", "accuracy", "bulletSpeed", "fireRate", "barrelLength",
-        "range", "recoilV", "recoilH", "durability",
-    )
 }

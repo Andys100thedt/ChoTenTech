@@ -7,8 +7,6 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import taboolib.module.nms.ItemTag
 import taboolib.module.nms.getItemTag
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 枪械的**多状态模型**（参考 WeaponMechanics 的 weapon state 做法）。
@@ -51,42 +49,47 @@ object GunModel {
     /** 枪口前方多长的距离被方块占住就判定为「收枪」。 */
     private const val BLOCK_DISTANCE = 1.2
 
-    /** uuid → 已应用的状态（避免每 tick 重复写 NBT / 组件）。 */
-    private val applied = ConcurrentHashMap<UUID, State>()
+    /**
+     * 模型状态判定里的枪口射线每隔几 tick 才真正打一次（结果缓存在会话里）。
+     *
+     * 只影响**模型表现**（最多晚 2 tick 切到 blocked）；开火闸门 [GunShoot] 调的
+     * [isMuzzleBlocked] 仍是实时射线，不会因为缓存从墙里打出子弹。
+     */
+    const val MUZZLE_CHECK_INTERVAL = 3
 
-    /** 清除缓存（切枪 / 退出 / 关服）。 */
+    /** 清除缓存（不写物品；需要把模型写回 general 时用 [release]）。 */
     fun forget(player: Player) {
-        applied.remove(player.uniqueId)
+        PlayerGunSessions.peek(player)?.appliedModel = null
     }
 
+    /** 全局清缓存（重载 / 关服）。缓存都在会话里，会话表清掉即可；保留此入口供调用方统一调用。 */
     fun clear() {
-        applied.clear()
+        for (session in PlayerGunSessions.all()) session.appliedModel = null
     }
 
     /**
      * 计算并应用当前应有的模型状态。
      *
-     * 由 [GunStateManager] 的 1 tick 循环调用，只在状态变化时才真正写物品。
+     * 由 [GunStateManager] 的 1 tick 循环调用，只在状态变化时才改物品（改 [frame] 的物品并标脏，
+     * 由 tick 末尾统一写回主手）。
      */
-    fun tick(player: Player, gunState: GunState?) {
-        if (gunState == null) {
-            applied.remove(player.uniqueId)
-            return
-        }
-        val desired = desiredState(player, gunState)
-        if (applied[player.uniqueId] == desired) return
-        applied[player.uniqueId] = desired
-        applyModel(player, desired)
+    fun tick(player: Player, session: PlayerGunSession, frame: HeldFrame) {
+        val desired = desiredState(player, session, frame.gunState)
+        // 本 tick 内有人绕过帧直接改了主手模型（例如 tick 中自动退出瞄准走 [applyModel]）：
+        // 帧里的物品是 tick 开头的副本，flush 会把那次改动盖掉，所以这里必须对帧再写一次。
+        if (session.appliedModel == desired && session.appliedModel == frame.modelAtStart) return
+        session.appliedModel = desired
+        if (applyModelTo(frame.item, desired)) frame.markDirty()
     }
 
     /**
      * 按当前输入/环境算出目标状态（顺序即优先级）。
      */
-    private fun desiredState(player: Player, gunState: GunState): State {
+    private fun desiredState(player: Player, session: PlayerGunSession, gunState: GunState): State {
+        val runtime = session.state
         // 出枪读条期间用 draw 模型（enemy 一眼能看出还在掏枪）。
         // `State.DRAW` 以前只在枚举与 fallback 里存在、永远没人返回，属于死状态。
-        val runtimeBefore = GunStateManager.existing(player)
-        if (runtimeBefore != null && runtimeBefore.drawTicks > 0) return State.DRAW
+        if (runtime != null && runtime.drawTicks > 0) return State.DRAW
 
         val action = GunAction.snapshot(player)
         if (action != null) {
@@ -104,8 +107,13 @@ object GunModel {
             }
         }
         if (gunState.jam >= 1) return State.JAMMED
-        if (isMuzzleBlocked(player)) return State.BLOCKED
-        val runtime = GunStateManager.existing(player)
+        // 射线降频：每 [MUZZLE_CHECK_INTERVAL] tick 打一次，中间沿用缓存
+        if (session.muzzleCountdown <= 0) {
+            session.muzzleBlocked = isMuzzleBlocked(player)
+            session.muzzleCountdown = MUZZLE_CHECK_INTERVAL
+        }
+        session.muzzleCountdown--
+        if (session.muzzleBlocked) return State.BLOCKED
         // 用墙钟判断「开火后的 2 tick 残留」：世界 tick 在 /tick freeze 下不走，
         // 会让模型永远卡在 shoot 状态。
         if (runtime != null && runtime.lastShotMs > 0L &&
@@ -133,18 +141,89 @@ object GunModel {
         }
     }
 
-    /** 把某个状态的模型写到主手物品上（按 fallback 链取值）。 */
+    /** 把某个状态的模型写到主手物品上（按 fallback 链取值），并立即写回主手。 */
     fun applyModel(player: Player, state: State) {
         try {
             val item = player.inventory.itemInMainHand
             if (item.type.isAir) return
-            val models = readModels(item) ?: return
-            val raw = pickModel(models, state) ?: return
-            if (!writeModel(item, raw)) return
+            // 记下已应用状态：下一 tick 的 [tick] 不会再重复写一次同样的模型
+            PlayerGunSessions.peek(player)?.appliedModel = state
+            if (!applyModelTo(item, state)) return
             player.inventory.setItemInMainHand(item)
         } catch (_: Exception) {
             // 模型切换失败不影响射击
         }
+    }
+
+    /** 只改物品、不写回背包；返回 true = 物品确实被改了。 */
+    private fun applyModelTo(item: ItemStack, state: State): Boolean {
+        return try {
+            if (item.type.isAir) return false
+            val models = readModels(item) ?: return false
+            val raw = pickModel(models, state) ?: return false
+            writeModel(item, raw)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 枪离手（切栏 / 背包里换走 / 死亡 / 换世界 / 退出瞄准且没有状态）时，
+     * 把**那把枪**写回 `general` 模型并清掉缓存。
+     *
+     * 以前这里只 forget 缓存，枪会带着 aiming / reload / shoot / blocked 模型留在背包或掉落物上。
+     *
+     * 定位那把枪：主手实例 ID 与会话里记的身份一致 → 直接改主手；
+     * 否则（已被拖到背包别处 / 光标上）按实例 ID 在背包与光标里找。找不到就算了（已经离开玩家）。
+     */
+    fun release(player: Player) {
+        val session = PlayerGunSessions.peek(player) ?: return
+        val applied = session.appliedModel
+        session.appliedModel = null
+        if (applied == null || applied == State.GENERAL) return
+        val identity = session.identity
+        try {
+            val main = player.inventory.itemInMainHand
+            if (matches(main, identity)) {
+                if (applyModelTo(main, State.GENERAL)) player.inventory.setItemInMainHand(main)
+                return
+            }
+            if (identity == null || identity.instanceId.isEmpty()) return
+            val inventory = player.inventory
+            for (slot in 0 until inventory.size) {
+                val item = inventory.getItem(slot) ?: continue
+                if (!matches(item, identity)) continue
+                if (applyModelTo(item, State.GENERAL)) inventory.setItem(slot, item)
+                return
+            }
+            val cursor = player.itemOnCursor
+            if (matches(cursor, identity) && applyModelTo(cursor, State.GENERAL)) {
+                player.setItemOnCursor(cursor)
+            }
+        } catch (_: Exception) {
+            // 复位失败不影响后续流程
+        }
+    }
+
+    /**
+     * 把单个物品的模型写回 `general`（死亡掉落物用：物品已经不在背包里）。
+     *
+     * @return true = 物品被改了
+     */
+    fun restoreGeneral(item: ItemStack?): Boolean {
+        if (item == null || item.type.isAir) return false
+        if (GunRegistry.gunOf(item) == null) return false
+        return applyModelTo(item, State.GENERAL)
+    }
+
+    /** 物品是否就是 [identity] 那把枪（实例 ID 为空的旧物品退回按枪种比）。 */
+    private fun matches(item: ItemStack?, identity: HeldGunIdentity?): Boolean {
+        if (item == null || item.type.isAir) return false
+        val gun = GunRegistry.gunOf(item) ?: return false
+        if (identity == null) return true
+        if (gun.id != identity.gunId) return false
+        if (identity.instanceId.isEmpty()) return true
+        return GunInstance.read(item)?.instanceId == identity.instanceId
     }
 
     /** 读 `sertraline_data.model`（状态名 → 模型路径）。 */
@@ -197,5 +276,5 @@ object GunModel {
     }
 
     /** 调试：当前状态名。 */
-    fun stateOf(player: Player): String? = applied[player.uniqueId]?.key
+    fun stateOf(player: Player): String? = PlayerGunSessions.peek(player)?.appliedModel?.key
 }

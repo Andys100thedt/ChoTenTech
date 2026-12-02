@@ -1,6 +1,5 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
-import io.github.zzzyyylllty.chotentech.util.devLog
 import org.bukkit.configuration.file.YamlConfiguration
 import taboolib.common.platform.function.getDataFolder
 import taboolib.common.platform.function.releaseResourceFile
@@ -40,7 +39,7 @@ internal object AddonSettings {
             val config = YamlConfiguration().apply { load(file) }
             parse(config)
         } catch (e: Exception) {
-            devLog("[Gun] 读取 $FILE_NAME 失败，沿用配件配置: ${e.message}")
+            GunConfigReader.warn("[Gun] 读取 $FILE_NAME 失败，沿用上一份配件配置（首次为内置默认）: ${e.message}")
             settings ?: defaultSettings
         }
     }

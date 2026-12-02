@@ -1,5 +1,10 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigReader.bool
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigReader.dbl
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigReader.int
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigReader.long
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigReader.str
 import io.github.zzzyyylllty.chotentech.util.devLog
 import taboolib.common.platform.function.getDataFolder
 import taboolib.common.platform.function.releaseResourceFile
@@ -60,6 +65,10 @@ class GunPenetrationSettings(
 /**
  * `heat` 段：过热（P3 补齐四档闭环）。
  *
+ * 这里的 [capacity] / [perShot] / [coolPerTick] 同时是**枪械缺省值**：`gun` 段缺 `heatCapacity` 等键时
+ * 由 [GunConfigParser] 取本段的全局值（[GunData] 的字段缺省也指向这里）。
+ *
+ * @param tierMild 轻微档起点，**占该枪热量容量的百分比**（0~100），[tierHot] / [tierSevere] 同理
  * @param severeStopMs 进入严重档（tier 3）时强制停火的毫秒数（`forcedStopUntil` 同样是毫秒时间戳）
  * @param unlockRatio 热量触顶后，必须冷却到 `capacity * unlockRatio` 以下才解锁开火
  * @param rateMult 四档的射速系数（安全 / 轻微 / 过热 / 严重），越热射速越慢
@@ -299,9 +308,9 @@ object GunSettings {
             val fallback = defaults[upper] ?: ArmorManager.ArmorMaterial(upper, 1.0, "IRON_INGOT", 0.0)
             ArmorManager.ArmorMaterial(
                 name = upper,
-                durabilityMult = config.dbl("armor.materials.$raw.durability-mult", fallback.durabilityMult),
-                repairMaterial = config.str("armor.materials.$raw.repair-material", fallback.repairMaterial),
-                levelBonus = config.dbl("armor.materials.$raw.level-bonus", fallback.levelBonus),
+                durabilityMult = dbl(config, "armor.materials.$raw.durability-mult", fallback.durabilityMult),
+                repairMaterial = str(config, "armor.materials.$raw.repair-material", fallback.repairMaterial),
+                levelBonus = dbl(config, "armor.materials.$raw.level-bonus", fallback.levelBonus),
             )
         }
     }
@@ -310,157 +319,262 @@ object GunSettings {
      * 加载（或重新加载）`gun-mechanism.yml`。
      *
      * 文件不存在时先 [releaseResourceFile] 释放内置默认文件再读取；
-     * 读取/解析任一步失败都保留上一份（首次为默认值）配置。
+     * 读取/解析任一步失败都保留上一份（首次为默认值）配置，并输出**正式 warning**
+     * （以前只走 devLog，正式服关掉 debug 后配置写坏完全无感知）。
+     *
+     * 缺省值只在各 `XxxSettings` 数据类里写一遍：这里一律从 `val d = XxxSettings()` 实例取，
+     * 不再在 load() 里重复字面量（以前数据类 / load() / YAML 注释三处各写一遍，改一处漏两处）。
+     *
+     * 成功加载后顺带调用 [GunTuning.load] 读取文件末尾的 `combat:` 段。
      */
     fun load() {
         val file = try {
             File(getDataFolder(), FILE_NAME)
         } catch (e: Exception) {
-            devLog("[Gun] 无法定位数据目录，枪械机制配置使用默认值: ${e.message}")
+            GunConfigReader.warn("[Gun] 无法定位数据目录，枪械机制配置使用默认值: ${e.message}")
             return
         }
         if (!file.exists()) {
             try {
                 releaseResourceFile(FILE_NAME, false)
             } catch (e: Exception) {
-                devLog("[Gun] 释放 $FILE_NAME 失败: ${e.message}")
+                GunConfigReader.warn("[Gun] 释放 $FILE_NAME 失败: ${e.message}")
             }
         }
 
         val config = try {
             if (!file.exists()) {
-                devLog("[Gun] 未找到 $FILE_NAME，枪械机制配置使用默认值")
+                GunConfigReader.warn("[Gun] 未找到 $FILE_NAME，枪械机制配置使用默认值")
                 return
             }
             Configuration.loadFromFile(file)
         } catch (e: Exception) {
-            devLog("[Gun] 读取 $FILE_NAME 失败，沿用上一份配置: ${e.message}")
+            GunConfigReader.warn("[Gun] 读取 $FILE_NAME 失败，沿用上一份配置: ${e.message}")
             return
         }
 
-        spread = GunSpreadSettings(
-            k = config.dbl("spread.k", 8.0),
-            barrelPerMeter = config.dbl("spread.barrel-per-meter", 0.05),
-            moving = config.dbl("spread.moving", 1.5),
-            air = config.dbl("spread.air", 2.0),
-            sneaking = config.dbl("spread.sneaking", 0.75),
-            hurt = config.dbl("spread.hurt", 1.3),
-            ads = config.dbl("spread.ads", 0.5),
-        )
-        recoil = GunRecoilSettings(
-            speed = config.dbl("recoil.speed", 0.35),
-            damping = config.dbl("recoil.damping", 0.12),
-            recovery = config.dbl("recoil.recovery", 0.02),
-            recoveryAds = config.dbl("recoil.recovery-ads", 0.04),
-            maxAccumulation = config.dbl("recoil.max-accumulation", 12.0),
-            resetSeconds = config.dbl("recoil.reset-seconds", 0.35),
-            recoveryDelay = config.dbl("recoil.recovery-delay", 0.12).coerceAtLeast(0.0),
-        )
-        ballistics = GunBallisticsSettings(
-            gravity = config.dbl("ballistics.gravity", 0.05),
-            drag = config.dbl("ballistics.drag", 0.99),
-            subStep = config.dbl("ballistics.sub-step", 0.5).coerceAtLeast(0.05),
-            maxSubSteps = config.integer("ballistics.max-sub-steps", 8).coerceAtLeast(1),
-            maxBullets = config.integer("ballistics.max-bullets", 400).coerceAtLeast(1),
-            maxRangeMultiplier = config.dbl("ballistics.max-range-multiplier", 3.0).coerceAtLeast(0.1),
-        )
-        penetration = GunPenetrationSettings(
-            thin = config.dbl("penetration.thin", 0.12),
-            hardnessLimit = config.dbl("penetration.hardness-limit", 3.0),
-            speedLoss = config.dbl("penetration.speed-loss", 0.25).coerceIn(0.0, 1.0),
-            damageLoss = config.dbl("penetration.damage-loss", 0.15).coerceIn(0.0, 1.0),
-        )
-        heat = GunHeatSettings(
-            capacity = config.dbl("heat.capacity", 100.0).coerceAtLeast(1.0),
-            perShot = config.dbl("heat.per-shot", 5.0),
-            coolPerTick = config.dbl("heat.cool-per-tick", 0.06).coerceAtLeast(0.0),
-            tierMild = config.dbl("heat.tier-mild", 40.0),
-            tierHot = config.dbl("heat.tier-hot", 60.0),
-            tierSevere = config.dbl("heat.tier-severe", 80.0),
-            severeStopMs = config.long("heat.severe-stop-ms", 2000L).coerceAtLeast(0L),
-            unlockRatio = config.dbl("heat.unlock-ratio", 0.6).coerceIn(0.0, 1.0),
-            rateMult = config.rateMult(),
-        )
-        stamina = GunStaminaSettings(
-            drawCost = config.dbl("stamina.draw-cost", 8.0).coerceAtLeast(0.0),
-            holdCostPerSecond = config.dbl("stamina.hold-cost-per-second", 2.0).coerceAtLeast(0.0),
-            shotCost = config.dbl("stamina.shot-cost", 1.2).coerceAtLeast(0.0),
-            adsMultiplier = config.dbl("stamina.ads-multiplier", 1.5).coerceAtLeast(0.0),
-            regPause = config.bool("stamina.regen-pause-when-armed", true),
-            regenDelaySeconds = config.dbl("stamina.regen-delay-seconds", 5.0).coerceAtLeast(0.0),
-            regenPercentPerSecond = config.dbl("stamina.regen-percent-per-second", 5.0).coerceAtLeast(0.0),
-            regenArmedPercentPerSecond =
-                config.dbl("stamina.regen-armed-percent-per-second", 0.0).coerceAtLeast(0.0),
-        )
-        brokenMelee = GunBrokenMeleeSettings(
-            damage = config.dbl("broken-melee.damage", 3.0).coerceAtLeast(0.0),
-            cooldownTicks = config.integer("broken-melee.cooldown-ticks", 20).coerceAtLeast(0),
-            range = config.dbl("broken-melee.range", 3.0).coerceIn(0.5, 8.0),
-        )
-        sounds = GunSoundSettings(
-            fire = config.str("sounds.fire", "item.crossbow.shoot"),
-            // 注意：默认值必须是**真实存在**的音效键。
-            // 曾用 item.crossbow.dry_fire，该键在 Minecraft 里不存在，会刷
-            // 「Unable to play unknown soundEvent」；block.lever.click 是原版空扳机感最接近的。
-            empty = config.str("sounds.empty", "block.lever.click"),
-            hit = config.str("sounds.hit", "entity.arrow.hit"),
-            hitBlock = config.str("sounds.hit-block", "entity.arrow.hit_player"),
-        )
-        damage = GunDamageSettings(
-            knockback = config.dbl("damage.knockback", 0.08).coerceAtLeast(0.0),
-        )
-        magazine = GunMagazineSettings(
-            pickupLockTicks = config.integer("magazine.pickup-lock-ticks", 100).coerceAtLeast(0),
-            interruptDistance = config.dbl("magazine.interrupt-distance", 2.0).coerceAtLeast(0.0),
-        )
-        wear = GunWearSettings(
-            perShot = config.dbl("wear.per-shot", 0.06).coerceAtLeast(0.0),
-        )
-        scope = GunScopeSettings(
-            enabled = config.bool("scope.enabled", true),
-            zoom = config.dbl("scope.zoom", 2.5).let { if (it.isFinite() && it > 1.0) it else 2.5 },
-            moveMultiplier = config.dbl("scope.move-multiplier", 0.55)
-                .let { if (it in 0.05..1.0) it else 0.55 },
-        )
-        nameplate = GunNameplateSettings(
-            enabled = config.bool("nameplate.enabled", true),
-            format = config.str("nameplate.format", GunNameplateSettings().format)
-                .takeIf { it.contains("{name}") && it.contains("{cur}") }
-                ?: GunNameplateSettings().format,
-            hideWhenFull = config.bool("nameplate.hide-when-full", false),
-            colorGood = config.str("nameplate.colors.good", "#8FD4A6"),
-            colorWarn = config.str("nameplate.colors.warn", "#EFDF8F"),
-            colorBad = config.str("nameplate.colors.bad", "#E08A98"),
-            barLength = config.integer("nameplate.bar-length", 10).coerceIn(0, 40),
-        )
-        thermal = GunThermalSettings(
-            enabled = config.bool("thermal.enabled", true),
-            radius = config.dbl("thermal.radius", 8.0).coerceAtLeast(0.0),
-            intervalTicks = config.long("thermal.interval-ticks", 5L).coerceAtLeast(1L),
-            glowTicks = config.long("thermal.glow-ticks", 40L).coerceAtLeast(1L),
-        )
-        armor = GunArmorSettings(
-            replacesAttributeDefense = config.bool("armor.replaces-attribute-defense", true),
-            materials = buildArmorMaterials(config),
-        )
+        GunConfigReader.withContext(FILE_NAME) { applyConfig(config) }
 
-        // 文档漂移的兜底告警：写在这里的键如果代码不读，启动日志会直接点名。
-        config.warnUnknownKeys("armor", setOf("replaces-attribute-defense", "materials"), listOf("materials"))
+        // combat 段由 GunTuning 自己解析；它内部失败时保持默认值，这里再兜一层异常。
+        try {
+            GunTuning.load(config)
+        } catch (e: Exception) {
+            GunConfigReader.warn("[Gun] 读取 $FILE_NAME 的 combat 段失败，沿用默认值: ${e.message}")
+        }
 
         loaded = true
         devLog("[Gun] 枪械机制配置已加载: $FILE_NAME")
+    }
+
+    /** 把已解析的配置写进各段快照（缺省值全部来自对应数据类的默认实例）。 */
+    private fun applyConfig(config: Configuration) {
+        run {
+            val d = GunSpreadSettings()
+            spread = GunSpreadSettings(
+                k = dbl(config, "spread.k", d.k),
+                barrelPerMeter = dbl(config, "spread.barrel-per-meter", d.barrelPerMeter),
+                moving = dbl(config, "spread.moving", d.moving),
+                air = dbl(config, "spread.air", d.air),
+                sneaking = dbl(config, "spread.sneaking", d.sneaking),
+                hurt = dbl(config, "spread.hurt", d.hurt),
+                ads = dbl(config, "spread.ads", d.ads),
+            )
+        }
+        run {
+            val d = GunRecoilSettings()
+            recoil = GunRecoilSettings(
+                speed = dbl(config, "recoil.speed", d.speed),
+                damping = dbl(config, "recoil.damping", d.damping),
+                recovery = dbl(config, "recoil.recovery", d.recovery),
+                recoveryAds = dbl(config, "recoil.recovery-ads", d.recoveryAds),
+                maxAccumulation = dbl(config, "recoil.max-accumulation", d.maxAccumulation),
+                resetSeconds = dbl(config, "recoil.reset-seconds", d.resetSeconds),
+                recoveryDelay = dbl(config, "recoil.recovery-delay", d.recoveryDelay).coerceAtLeast(0.0),
+            )
+        }
+        run {
+            val d = GunBallisticsSettings()
+            ballistics = GunBallisticsSettings(
+                gravity = dbl(config, "ballistics.gravity", d.gravity),
+                drag = dbl(config, "ballistics.drag", d.drag),
+                subStep = dbl(config, "ballistics.sub-step", d.subStep).coerceAtLeast(0.05),
+                maxSubSteps = int(config, "ballistics.max-sub-steps", d.maxSubSteps).coerceAtLeast(1),
+                maxBullets = int(config, "ballistics.max-bullets", d.maxBullets).coerceAtLeast(1),
+                maxRangeMultiplier = dbl(config, "ballistics.max-range-multiplier", d.maxRangeMultiplier)
+                    .coerceAtLeast(0.1),
+            )
+        }
+        run {
+            val d = GunPenetrationSettings()
+            penetration = GunPenetrationSettings(
+                thin = dbl(config, "penetration.thin", d.thin),
+                hardnessLimit = dbl(config, "penetration.hardness-limit", d.hardnessLimit),
+                speedLoss = dbl(config, "penetration.speed-loss", d.speedLoss).coerceIn(0.0, 1.0),
+                damageLoss = dbl(config, "penetration.damage-loss", d.damageLoss).coerceIn(0.0, 1.0),
+            )
+        }
+        run {
+            val d = GunHeatSettings()
+            // tier-* 是「占容量的百分比」：钳到 0..100，并保证三档递增（写反了按升序纠正并告警）。
+            val capacity = dbl(config, "heat.capacity", d.capacity).coerceAtLeast(1.0)
+            var rawTiers = listOf(
+                dbl(config, "heat.tier-mild", d.tierMild),
+                dbl(config, "heat.tier-hot", d.tierHot),
+                dbl(config, "heat.tier-severe", d.tierSevere),
+            )
+            // 旧版 tier-* 是绝对热量值：出现 >100 的写法时按全局容量换算成百分比，保持旧配置的档位不变
+            if (rawTiers.any { it > 100.0 }) {
+                val converted = rawTiers.map { it / capacity * 100.0 }
+                GunConfigReader.warn(
+                    "[Gun] $FILE_NAME: heat.tier-* 现在是「占容量的百分比」，检测到旧版绝对值 $rawTiers，" +
+                        "已按 capacity=$capacity 换算为 $converted（请改写配置）"
+                )
+                rawTiers = converted
+            }
+            val tiers = rawTiers.map { it.coerceIn(0.0, 100.0) }
+            val sortedTiers = tiers.sorted()
+            if (tiers != sortedTiers) {
+                GunConfigReader.warn(
+                    "[Gun] $FILE_NAME: heat.tier-mild / tier-hot / tier-severe 应递增，当前 $tiers，已按升序纠正"
+                )
+            }
+            heat = GunHeatSettings(
+                capacity = capacity,
+                perShot = dbl(config, "heat.per-shot", d.perShot),
+                coolPerTick = dbl(config, "heat.cool-per-tick", d.coolPerTick).coerceAtLeast(0.0),
+                tierMild = sortedTiers[0],
+                tierHot = sortedTiers[1],
+                tierSevere = sortedTiers[2],
+                severeStopMs = long(config, "heat.severe-stop-ms", d.severeStopMs).coerceAtLeast(0L),
+                unlockRatio = dbl(config, "heat.unlock-ratio", d.unlockRatio).coerceIn(0.0, 1.0),
+                rateMult = rateMult(config, d.rateMult),
+            )
+        }
+        run {
+            val d = GunStaminaSettings()
+            stamina = GunStaminaSettings(
+                drawCost = dbl(config, "stamina.draw-cost", d.drawCost).coerceAtLeast(0.0),
+                holdCostPerSecond = dbl(config, "stamina.hold-cost-per-second", d.holdCostPerSecond)
+                    .coerceAtLeast(0.0),
+                shotCost = dbl(config, "stamina.shot-cost", d.shotCost).coerceAtLeast(0.0),
+                adsMultiplier = dbl(config, "stamina.ads-multiplier", d.adsMultiplier).coerceAtLeast(0.0),
+                regPause = bool(config, "stamina.regen-pause-when-armed", d.regPause),
+                regenDelaySeconds = dbl(config, "stamina.regen-delay-seconds", d.regenDelaySeconds)
+                    .coerceAtLeast(0.0),
+                regenPercentPerSecond = dbl(config, "stamina.regen-percent-per-second", d.regenPercentPerSecond)
+                    .coerceAtLeast(0.0),
+                regenArmedPercentPerSecond =
+                    dbl(config, "stamina.regen-armed-percent-per-second", d.regenArmedPercentPerSecond)
+                        .coerceAtLeast(0.0),
+            )
+        }
+        run {
+            val d = GunBrokenMeleeSettings()
+            brokenMelee = GunBrokenMeleeSettings(
+                damage = dbl(config, "broken-melee.damage", d.damage).coerceAtLeast(0.0),
+                cooldownTicks = int(config, "broken-melee.cooldown-ticks", d.cooldownTicks).coerceAtLeast(0),
+                range = dbl(config, "broken-melee.range", d.range).coerceIn(0.5, 8.0),
+            )
+        }
+        run {
+            // 注意：缺省音效键必须是**真实存在**的音效（见 GunSoundSettings）。
+            // 曾用 item.crossbow.dry_fire，该键在 Minecraft 里不存在，会刷
+            // 「Unable to play unknown soundEvent」；block.lever.click 是原版空扳机感最接近的。
+            val d = GunSoundSettings()
+            sounds = GunSoundSettings(
+                fire = str(config, "sounds.fire", d.fire),
+                empty = str(config, "sounds.empty", d.empty),
+                hit = str(config, "sounds.hit", d.hit),
+                hitBlock = str(config, "sounds.hit-block", d.hitBlock),
+            )
+        }
+        run {
+            val d = GunDamageSettings()
+            damage = GunDamageSettings(
+                knockback = dbl(config, "damage.knockback", d.knockback).coerceAtLeast(0.0),
+            )
+        }
+        run {
+            val d = GunMagazineSettings()
+            magazine = GunMagazineSettings(
+                pickupLockTicks = int(config, "magazine.pickup-lock-ticks", d.pickupLockTicks).coerceAtLeast(0),
+                interruptDistance = dbl(config, "magazine.interrupt-distance", d.interruptDistance)
+                    .coerceAtLeast(0.0),
+            )
+        }
+        run {
+            val d = GunWearSettings()
+            wear = GunWearSettings(
+                perShot = dbl(config, "wear.per-shot", d.perShot).coerceAtLeast(0.0),
+            )
+        }
+        run {
+            val d = GunScopeSettings()
+            scope = GunScopeSettings(
+                enabled = bool(config, "scope.enabled", d.enabled),
+                zoom = dbl(config, "scope.zoom", d.zoom).let { if (it > 1.0) it else d.zoom },
+                moveMultiplier = dbl(config, "scope.move-multiplier", d.moveMultiplier)
+                    .let { if (it in 0.05..1.0) it else d.moveMultiplier },
+            )
+        }
+        run {
+            val d = GunNameplateSettings()
+            val format = str(config, "nameplate.format", d.format)
+            nameplate = GunNameplateSettings(
+                enabled = bool(config, "nameplate.enabled", d.enabled),
+                format = format.takeIf { it.contains("{name}") && it.contains("{cur}") } ?: run {
+                    GunConfigReader.warn("[Gun] $FILE_NAME: nameplate.format 必须同时包含 {name} 与 {cur}，已使用缺省模板")
+                    d.format
+                },
+                hideWhenFull = bool(config, "nameplate.hide-when-full", d.hideWhenFull),
+                colorGood = str(config, "nameplate.colors.good", d.colorGood),
+                colorWarn = str(config, "nameplate.colors.warn", d.colorWarn),
+                colorBad = str(config, "nameplate.colors.bad", d.colorBad),
+                barLength = int(config, "nameplate.bar-length", d.barLength).coerceIn(0, 40),
+            )
+        }
+        run {
+            val d = GunThermalSettings()
+            thermal = GunThermalSettings(
+                enabled = bool(config, "thermal.enabled", d.enabled),
+                radius = dbl(config, "thermal.radius", d.radius).coerceAtLeast(0.0),
+                intervalTicks = long(config, "thermal.interval-ticks", d.intervalTicks).coerceAtLeast(1L),
+                glowTicks = long(config, "thermal.glow-ticks", d.glowTicks).coerceAtLeast(1L),
+            )
+        }
+        run {
+            val d = GunArmorSettings()
+            armor = GunArmorSettings(
+                replacesAttributeDefense =
+                    bool(config, "armor.replaces-attribute-defense", d.replacesAttributeDefense),
+                materials = buildArmorMaterials(config),
+            )
+        }
+
+        // 文档漂移的兜底告警：写在这里的键如果代码不读，启动日志会直接点名。
+        config.warnUnknownKeys("armor", setOf("replaces-attribute-defense", "materials"), listOf("materials"))
     }
 
     // ==================== 热量档位 ====================
 
     /**
      * 热量档位（0=冷 1=温 2=热 3=危险）。
+     *
+     * `heat.tier-*` 是**占容量的百分比**：同一套档位对容量 100 与容量 300 的枪按比例生效
+     * （旧实现按绝对热量比较：高容量枪 80 热量就进严重档，低容量枪永远到不了严重档）。
+     * 默认 40/60/80，容量 100 时与旧行为完全等价。
+     *
+     * @param capacity 该枪的热量上限（[GunData.heatCapacity]）；非正 / 非有限时回落全局 `heat.capacity`
      */
-    fun heatTier(value: Double): Int = when {
-        value >= heat.tierSevere -> 3
-        value >= heat.tierHot -> 2
-        value >= heat.tierMild -> 1
-        else -> 0
+    fun heatTier(value: Double, capacity: Double): Int {
+        val cap = if (capacity.isFinite() && capacity > 0.0) capacity else heat.capacity
+        val percent = value / cap * 100.0
+        return when {
+            percent >= heat.tierSevere -> 3
+            percent >= heat.tierHot -> 2
+            percent >= heat.tierMild -> 1
+            else -> 0
+        }
     }
 
     /**
@@ -500,24 +614,7 @@ object GunSettings {
         heat.rateMult.getOrNull(tier.coerceIn(0, 3))?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
 
     // ==================== Configuration 读取工具 ====================
-
-    private fun Configuration.dbl(path: String, def: Double): Double = try {
-        getString(path)?.trim()?.toDoubleOrNull() ?: def
-    } catch (_: Exception) {
-        def
-    }
-
-    private fun Configuration.integer(path: String, def: Int): Int = try {
-        getString(path)?.trim()?.toDoubleOrNull()?.toInt() ?: def
-    } catch (_: Exception) {
-        def
-    }
-
-    private fun Configuration.long(path: String, def: Long): Long = try {
-        getString(path)?.trim()?.toDoubleOrNull()?.toLong() ?: def
-    } catch (_: Exception) {
-        def
-    }
+    // dbl / int / long / bool / str 统一由 [GunConfigReader] 提供（与物品段解析器共用同一套规则）。
 
     /**
      * 读四档射速系数（`heat.rate-mult`）。
@@ -529,46 +626,35 @@ object GunSettings {
      * 列表按**固定位置**解析：非法项（空 / 非数字 / <=0）使用该位置的默认值，
      * 不足 4 项也按对应位置默认值补齐，绝不让后面的档位左移错位。
      */
-    private fun Configuration.rateMult(): List<Double> {
-        val fallback = GunHeatSettings().rateMult
+    private fun rateMult(config: Configuration, fallback: List<Double>): List<Double> {
         try {
-            val raw = getStringList("heat.rate-mult")
+            val raw = config.getStringList("heat.rate-mult")
             if (!raw.isNullOrEmpty()) {
                 return (0 until 4).map { index ->
                     val value = raw.getOrNull(index)?.trim()?.toDoubleOrNull()
-                    if (value == null || !value.isFinite() || value <= 0.0) fallback[index] else value
+                    if (value == null || !value.isFinite() || value <= 0.0) {
+                        if (index < raw.size) {
+                            GunConfigReader.warn(
+                                "[Gun] $FILE_NAME: heat.rate-mult 第 ${index + 1} 项 '${raw[index]}' 无效，" +
+                                    "已使用缺省值 ${fallback[index]}"
+                            )
+                        }
+                        fallback[index]
+                    } else value
                 }
             }
         } catch (_: Exception) {
         }
         // 退化成三个标量
-        val mild = dbl("heat.rate-mild", fallback[1])
-        val hot = dbl("heat.rate-hot", fallback[2])
-        val severe = dbl("heat.rate-severe", fallback[3])
+        val mild = dbl(config, "heat.rate-mild", fallback[1])
+        val hot = dbl(config, "heat.rate-hot", fallback[2])
+        val severe = dbl(config, "heat.rate-severe", fallback[3])
         return listOf(
             1.0,
             mild.takeIf { it > 0.0 } ?: fallback[1],
             hot.takeIf { it > 0.0 } ?: fallback[2],
             severe.takeIf { it > 0.0 } ?: fallback[3],
         )
-    }
-
-    private fun Configuration.bool(path: String, def: Boolean): Boolean = try {
-        when (getString(path)?.trim()?.lowercase()) {
-            null, "" -> def
-            "true", "yes", "on", "1" -> true
-            "false", "no", "off", "0" -> false
-            else -> def
-        }
-    } catch (_: Exception) {
-        def
-    }
-
-    private fun Configuration.str(path: String, def: String): String = try {
-        val value = getString(path)?.trim()
-        if (value.isNullOrEmpty()) def else value
-    } catch (_: Exception) {
-        def
     }
 
     /**
@@ -593,7 +679,7 @@ object GunSettings {
             emptyList()
         }
         if (unknown.isNotEmpty()) {
-            devLog("[Gun] gun-mechanism.yml 的 `$section` 段里有代码不会读取的键: $unknown（已忽略）")
+            GunConfigReader.warn("[Gun] gun-mechanism.yml 的 `$section` 段里有代码不会读取的键: $unknown（已忽略）")
         }
         for (nested in nestedAllowed) {
             val children = try {
@@ -610,7 +696,7 @@ object GunSettings {
                 }
                 val bad = inner.filter { it !in ArmorMaterialKeys }
                 if (bad.isNotEmpty()) {
-                    devLog("[Gun] `$section.$nested.$material` 里有代码不会读取的键: $bad（已忽略）")
+                    GunConfigReader.warn("[Gun] `$section.$nested.$material` 里有代码不会读取的键: $bad（已忽略）")
                 }
             }
         }

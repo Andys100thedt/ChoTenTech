@@ -229,6 +229,8 @@ object ChoTenTech : Plugin(), BukkitWorldGenerator {
         io.github.zzzyyylllty.chotentech.hook.ProfileContextCalculator.register()
 
         // Initialize gun system P1 (射击闭环): 独立配置 + 1 tick 运行循环
+        // 启动顺序：这里（ENABLE）只先加载 gun-mechanism.yml；注册表在 onActive 的
+        // reloadCustomConfig → GunSystem.reloadAll() 里重建，届时会再按「设置 → 注册表」顺序加载一次。
         io.github.zzzyyylllty.chotentech.feature.gun.GunSettings.load()
         // ⚠️ 必须显式引用这些监听器对象：
         // taboolib 的 @SubscribeEvent 是**类被加载时**注册的，没有被任何地方引用到的 object
@@ -434,19 +436,13 @@ object ChoTenTech : Plugin(), BukkitWorldGenerator {
             // 示例定义属于 ChoTenTech 自己的资源；通过 Sertraline 的公开单文件解析 API
             // 触发原生物品处理器与所有 ItemLoadEvent 扩展，再重建强类型枪械快照。
             io.github.zzzyyylllty.chotentech.feature.gun.GunExampleItems.load()
-            io.github.zzzyyylllty.chotentech.feature.gun.GunRegistry.reload()
             // 处理器可能在 Sertraline 重载时被清空，这里再确认一次（幂等）
             GunItemProcessors.register()
             // 包驱动输入也一样：首次注册可能因为 packetevents 尚未加载而失败，重载时补注册
             io.github.zzzyyylllty.chotentech.feature.gun.GunPacketInput.register()
-            // 枪械机制配置（独立文件 gun-mechanism.yml）跟着一起重载
-            io.github.zzzyyylllty.chotentech.feature.gun.GunSettings.load()
-            // 运行时状态跨代存活会把旧 GunData / 旧容量 / 旧读条带进新配置：
-            // 清状态（含读条动作、对话框登记、热量镜像）并关掉所有还开着的枪械界面。
-            io.github.zzzyyylllty.chotentech.feature.gun.GunStateManager.clearAll()
-            io.github.zzzyyylllty.chotentech.feature.gun.GunMenuListener.shutdown()
-            // 限流窗口也属于运行时状态，重载时一并清掉
-            io.github.zzzyyylllty.chotentech.feature.gun.GunPacketInput.forgetAll()
+            // 枪械系统统一重载（与 Sertraline 重载走同一入口）：先 gun-mechanism.yml 再注册表
+            // （注册表的热量缺省取自 GunSettings），然后清运行时状态、关闭枪械界面、清限流窗口。
+            io.github.zzzyyylllty.chotentech.feature.gun.GunSystem.reloadAll()
             // PAPI 扩展在重载时重新注册：旧实例按 identifier 摘掉再注册，
             // 否则重载后占位符会静默失效（外部拿到原样的 %chotentech_xxx%）。
             io.github.zzzyyylllty.chotentech.hook.registerPapiExpansions()

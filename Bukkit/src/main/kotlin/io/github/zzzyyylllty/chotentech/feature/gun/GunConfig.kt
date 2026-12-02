@@ -1,6 +1,9 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
-import io.github.zzzyyylllty.chotentech.util.devLog
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigReader.bool
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigReader.dbl
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigReader.int
+import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigReader.str
 
 /**
  * 枪械基础属性（gun.attributes 段，缺省值来自设计文档）。
@@ -56,6 +59,8 @@ data class UsageTimes(
  * @param shakePattern 第 N 发 → 水平偏移系数
  * @param modes SEMI / BURST / AUTO
  * @param addonSlots MUZZLE / SIGHT / GRIP / MAGWELL / STOCK
+ * @param heatCapacity 热量上限；缺省（以及配置缺键 / 非正值）取全局 `gun-mechanism.yml` 的 `heat.capacity`，
+ *   [heatPerShot] / [heatCoolPerTick] 同理。缺省值只在 [GunHeatSettings] 写一遍。
  */
 data class GunData(
     val id: String,
@@ -70,9 +75,9 @@ data class GunData(
     val burst: Int = 3,
     val modes: List<String> = emptyList(),                  // SEMI / BURST / AUTO
     val addonSlots: List<String> = emptyList(),             // MUZZLE/SIGHT/GRIP/MAGWELL/STOCK
-    val heatCapacity: Double = 100.0,
-    val heatPerShot: Double = 5.0,
-    val heatCoolPerTick: Double = 0.06,
+    val heatCapacity: Double = GunSettings.heat.capacity,
+    val heatPerShot: Double = GunSettings.heat.perShot,
+    val heatCoolPerTick: Double = GunSettings.heat.coolPerTick,
     val jamChance: Double = 1.5,
 )
 
@@ -156,27 +161,40 @@ data class ArmorData(
  * Sertraline 配置段 → 强类型数据类的解析器。
  *
  * 所有解析都遵循两条原则：
- * 1. **不抛异常**：任一段解析失败一律返回 null 并打一条 devLog 告警，让调用方
- *    （[GunRegistry.reload]）可以「单条失败不影响整轮加载」。
+ * 1. **不抛异常**：任一段解析失败一律返回 null 并打一条**正式 warning**（以前只走 devLog，
+ *    正式服看不到），让调用方（[GunRegistry.reload]）可以「单条失败不影响整轮加载」。
  * 2. **数字类型宽容**：Sertraline 的 YAML 段来自 snakeyaml，同一个数字可能是
- *    Int / Long / Double / 甚至是字符串（引号包裹或占位符替换后），所以统一走
- *    `toString().toDoubleOrNull()` 兜底。
+ *    Int / Long / Double / 甚至是字符串（引号包裹或占位符替换后），统一由 [GunConfigReader]
+ *    解析；写了但非法（含 NaN / Infinity）的值告警后回落缺省值。
+ * 3. **缺省值只写一遍**：各字段缺省一律取对应数据类的默认实例（`DEFAULT_*`），不在这里重复字面量。
+ *
+ * 键名风格说明：物品段沿用 camelCase（`heatCapacity` / `reloadFast`），`gun-mechanism.yml`
+ * 是 kebab-case。两者并存是历史原因，改键名会破坏现有配置，因此不统一。
  */
 object GunConfigParser {
 
     private val DEFAULT_USAGE = UsageTimes()
     private val DEFAULT_ATTRIBUTES = GunAttributes()
+    /** 只取 burst / jamChance / 曲线等非热量缺省；热量缺省以加载时的 GunSettings.heat 为准。 */
+    private val DEFAULT_GUN = GunData(id = "", caliber = "", gunType = "")
+    private val DEFAULT_MAG = MagData(id = "", caliber = "")
+    private val DEFAULT_AMMO = AmmoData(id = "", caliber = "")
+    private val DEFAULT_ADDON = AddonData(id = "", gunType = emptyList(), slot = "")
+    private val DEFAULT_ARMOR = ArmorData(id = "")
+
+    /** 合法的射击模式（与 GunShoot 的分支一致）。 */
+    private val KNOWN_MODES = setOf("SEMI", "BURST", "AUTO")
 
     // ==================== 各段解析入口 ====================
 
     /**
      * 解析 `gun` 段。`caliber` 为必要字段，缺失即失败。
      */
-    fun parseGun(id: String, raw: Map<*, *>?): GunData? {
-        return try {
-            val map = unwrap(raw, "gun") ?: return fail("gun", id, "配置段为空")
+    fun parseGun(id: String, raw: Map<*, *>?): GunData? = GunConfigReader.withContext("gun $id") {
+        try {
+            val map = unwrap(raw, "gun") ?: return@withContext fail<GunData>("gun", id, "配置段为空")
             val caliber = str(map, "caliber", "").trim()
-            if (caliber.isEmpty()) return fail("gun", id, "缺少必要字段 caliber")
+            if (caliber.isEmpty()) return@withContext fail<GunData>("gun", id, "缺少必要字段 caliber")
 
             val category = str(map, "category", "pistol").trim().lowercase().ifEmpty { "pistol" }
             val auto = bool(map, "auto", false)
@@ -214,6 +232,7 @@ object GunConfigParser {
                 )
             } ?: DEFAULT_ATTRIBUTES
 
+            val heat = GunSettings.heat
             GunData(
                 id = id,
                 caliber = caliber,
@@ -222,21 +241,23 @@ object GunConfigParser {
                 gunType = gunType,
                 usage = usage,
                 attributes = attributes,
-                recoilPattern = numMap(sub(map, "recoil"), mapOf(1 to 1.0)),
-                shakePattern = numMap(sub(map, "shake"), mapOf(0 to 0.0)),
-                burst = int(map, "burst", 3).coerceAtLeast(1),
+                recoilPattern = numMap(sub(map, "recoil"), DEFAULT_GUN.recoilPattern),
+                shakePattern = numMap(sub(map, "shake"), DEFAULT_GUN.shakePattern),
+                burst = int(map, "burst", DEFAULT_GUN.burst).coerceAtLeast(1),
                 modes = modesOf(map, auto),
                 addonSlots = addonSlotsOf(map, category),
-                // 文档 §2.3 承诺「非正值回退全局值」：这里必须真的做，否则
-                // `heatPerShot: 0` 就是一把永不升温的免热枪，`coolPerTick: 0`
-                // 会让热量永久卡死（配合 heatLocked 直接锁死开火），负 jamChance 永不卡壳。
-                heatCapacity = positiveOr(dbl(map, "heatCapacity", 100.0), GunSettings.heat.capacity),
-                heatPerShot = positiveOr(dbl(map, "heatPerShot", 5.0), GunSettings.heat.perShot),
-                heatCoolPerTick = positiveOr(dbl(map, "heatCoolPerTick", 0.06), GunSettings.heat.coolPerTick),
-                jamChance = dbl(map, "jamChance", 1.5).coerceIn(0.0, 100.0),
+                // 文档 §2.3 承诺「缺键 / 非正值回退全局值」：缺键时直接取 GunSettings.heat
+                // （以前缺键回落硬编码 100 / 5 / 0.06，改了 gun-mechanism.yml 的 heat 段对没写键的枪无效）。
+                // 非正值同样回退：`heatPerShot: 0` 就是一把永不升温的免热枪，`coolPerTick: 0`
+                // 会让热量永久卡死（配合 heatLocked 直接锁死开火）。负 jamChance 钳到 0。
+                // 依赖 GunSettings 先于 GunRegistry 加载（见 GunSystem.reloadAll）。
+                heatCapacity = positiveOr(dbl(map, "heatCapacity", heat.capacity), heat.capacity),
+                heatPerShot = positiveOr(dbl(map, "heatPerShot", heat.perShot), heat.perShot),
+                heatCoolPerTick = positiveOr(dbl(map, "heatCoolPerTick", heat.coolPerTick), heat.coolPerTick),
+                jamChance = dbl(map, "jamChance", DEFAULT_GUN.jamChance).coerceIn(0.0, 100.0),
             )
         } catch (e: Exception) {
-            devLog("[Gun] 解析 gun 段失败 (id=$id): ${e.message}")
+            GunConfigReader.warn("[Gun] 解析 gun 段失败 (id=$id): ${e.message}")
             null
         }
     }
@@ -244,24 +265,24 @@ object GunConfigParser {
     /**
      * 解析 `mag` 段。`caliber` 为必要字段。
      */
-    fun parseMag(id: String, raw: Map<*, *>?): MagData? {
-        return try {
-            val map = unwrap(raw, "mag") ?: return fail("mag", id, "配置段为空")
+    fun parseMag(id: String, raw: Map<*, *>?): MagData? = GunConfigReader.withContext("mag $id") {
+        try {
+            val map = unwrap(raw, "mag") ?: return@withContext fail<MagData>("mag", id, "配置段为空")
             val caliber = str(map, "caliber", "").trim()
-            if (caliber.isEmpty()) return fail("mag", id, "缺少必要字段 caliber")
+            if (caliber.isEmpty()) return@withContext fail<MagData>("mag", id, "缺少必要字段 caliber")
 
             MagData(
                 id = id,
                 caliber = caliber,
-                capacity = int(map, "capacity", 8).coerceAtLeast(0),
-                machineEfficiency = dbl(map, "machineEfficiency", 0.0),
-                loadingSpeed = dbl(map, "loadingSpeed", 0.0),
-                ammoInspectionAccuracy = int(map, "ammoInspectionAccuracy", 0),
-                ammoInspectionTime = dbl(map, "ammoInspectionTime", 2.0),
-                allowFastReload = bool(map, "allowFastReload", true),
+                capacity = int(map, "capacity", DEFAULT_MAG.capacity).coerceAtLeast(0),
+                machineEfficiency = dbl(map, "machineEfficiency", DEFAULT_MAG.machineEfficiency),
+                loadingSpeed = dbl(map, "loadingSpeed", DEFAULT_MAG.loadingSpeed),
+                ammoInspectionAccuracy = int(map, "ammoInspectionAccuracy", DEFAULT_MAG.ammoInspectionAccuracy),
+                ammoInspectionTime = dbl(map, "ammoInspectionTime", DEFAULT_MAG.ammoInspectionTime),
+                allowFastReload = bool(map, "allowFastReload", DEFAULT_MAG.allowFastReload),
             )
         } catch (e: Exception) {
-            devLog("[Gun] 解析 mag 段失败 (id=$id): ${e.message}")
+            GunConfigReader.warn("[Gun] 解析 mag 段失败 (id=$id): ${e.message}")
             null
         }
     }
@@ -269,27 +290,27 @@ object GunConfigParser {
     /**
      * 解析 `ammo` 段。`caliber` 为必要字段。
      */
-    fun parseAmmo(id: String, raw: Map<*, *>?): AmmoData? {
-        return try {
-            val map = unwrap(raw, "ammo") ?: return fail("ammo", id, "配置段为空")
+    fun parseAmmo(id: String, raw: Map<*, *>?): AmmoData? = GunConfigReader.withContext("ammo $id") {
+        try {
+            val map = unwrap(raw, "ammo") ?: return@withContext fail<AmmoData>("ammo", id, "配置段为空")
             val caliber = str(map, "caliber", "").trim()
-            if (caliber.isEmpty()) return fail("ammo", id, "缺少必要字段 caliber")
+            if (caliber.isEmpty()) return@withContext fail<AmmoData>("ammo", id, "缺少必要字段 caliber")
 
             AmmoData(
                 id = id,
                 caliber = caliber,
-                penetration = dbl(map, "penetration", 50.0),
-                damage = dbl(map, "damage", 25.0),
-                armorDamage = dbl(map, "armorDamage", 20.0),
-                accuracy = dbl(map, "accuracy", 0.0),
-                recoil = dbl(map, "recoil", 100.0),
-                stuckChance = dbl(map, "stuckChance", 0.0),
-                critChance = dbl(map, "critChance", 0.0),
-                pellets = int(map, "pellets", 1).coerceAtLeast(1),
-                speedMult = dbl(map, "speedMult", 1.0),
+                penetration = dbl(map, "penetration", DEFAULT_AMMO.penetration),
+                damage = dbl(map, "damage", DEFAULT_AMMO.damage),
+                armorDamage = dbl(map, "armorDamage", DEFAULT_AMMO.armorDamage),
+                accuracy = dbl(map, "accuracy", DEFAULT_AMMO.accuracy),
+                recoil = dbl(map, "recoil", DEFAULT_AMMO.recoil),
+                stuckChance = dbl(map, "stuckChance", DEFAULT_AMMO.stuckChance),
+                critChance = dbl(map, "critChance", DEFAULT_AMMO.critChance),
+                pellets = int(map, "pellets", DEFAULT_AMMO.pellets).coerceAtLeast(1),
+                speedMult = dbl(map, "speedMult", DEFAULT_AMMO.speedMult),
             )
         } catch (e: Exception) {
-            devLog("[Gun] 解析 ammo 段失败 (id=$id): ${e.message}")
+            GunConfigReader.warn("[Gun] 解析 ammo 段失败 (id=$id): ${e.message}")
             null
         }
     }
@@ -298,13 +319,19 @@ object GunConfigParser {
      * 解析 `addon` 段（也用于兼容写法：`ammo` 段里带 gunType + attributes 的情形）。
      *
      * [AddonData.slot] 是结构性必要字段（缺了就没法判断装到哪个槽位），缺失即失败；
-     * [AddonData.gunType] 缺失时退化为空列表（表示「不限定枪型」），不视为失败。
+     * [AddonData.gunType] 缺失时退化为空列表（表示「不限定枪型」），写 `"*"` 同样表示任意枪型，不视为失败。
+     * 槽位不在 [AddonManager.KNOWN_SLOTS] 里时只告警（改装菜单只有这 5 个固定槽位，该配件永远装不上）。
      */
-    fun parseAddon(id: String, raw: Map<*, *>?): AddonData? {
-        return try {
-            val map = unwrap(raw, "addon") ?: return fail("addon", id, "配置段为空")
+    fun parseAddon(id: String, raw: Map<*, *>?): AddonData? = GunConfigReader.withContext("addon $id") {
+        try {
+            val map = unwrap(raw, "addon") ?: return@withContext fail<AddonData>("addon", id, "配置段为空")
             val slot = str(map, "slot", "").trim()
-            if (slot.isEmpty()) return fail("addon", id, "缺少必要字段 slot")
+            if (slot.isEmpty()) return@withContext fail<AddonData>("addon", id, "缺少必要字段 slot")
+            if (slot.uppercase() !in AddonManager.KNOWN_SLOTS) {
+                GunConfigReader.warn(
+                    "[Gun] 配件 $id 的 slot '$slot' 不是已知槽位 ${AddonManager.KNOWN_SLOTS}，改装菜单无法安装它"
+                )
+            }
 
             val attributes = addonAttributes(id, sub(map, "attributes"))
             AddonData(
@@ -313,14 +340,14 @@ object GunConfigParser {
                 slot = slot.uppercase(),
                 caliber = str(map, "caliber", "").trim().ifEmpty { null },
                 attributes = attributes.getValue(0),
-                suppressor = dbl(map, "suppressor", 0.0),
-                zoom = dbl(map, "zoom", 1.0),
-                thermal = bool(map, "thermal", false),
+                suppressor = dbl(map, "suppressor", DEFAULT_ADDON.suppressor),
+                zoom = dbl(map, "zoom", DEFAULT_ADDON.zoom),
+                thermal = bool(map, "thermal", DEFAULT_ADDON.thermal),
                 provider = str(map, "provider", "").trim().uppercase(java.util.Locale.ROOT).ifEmpty { null },
                 attributesByLevel = attributes,
             )
         } catch (e: Exception) {
-            devLog("[Gun] 解析 addon 段失败 (id=$id): ${e.message}")
+            GunConfigReader.warn("[Gun] 解析 addon 段失败 (id=$id): ${e.message}")
             null
         }
     }
@@ -328,29 +355,29 @@ object GunConfigParser {
     /**
      * 解析 `armor` 段。全字段都有缺省值，只要段存在就能解析出对象。
      */
-    fun parseArmor(id: String, raw: Map<*, *>?): ArmorData? {
-        return try {
-            val map = unwrap(raw, "armor") ?: return fail("armor", id, "配置段为空")
+    fun parseArmor(id: String, raw: Map<*, *>?): ArmorData? = GunConfigReader.withContext("armor $id") {
+        try {
+            val map = unwrap(raw, "armor") ?: return@withContext fail<ArmorData>("armor", id, "配置段为空")
             val declaredParts = strList(map, "part")
             val parts = declaredParts
                 ?.map { it.trim().uppercase() }
                 ?.filter { it.isNotEmpty() }
                 ?.ifEmpty { null }
-                ?: listOf("BODY")
+                ?: DEFAULT_ARMOR.part
 
             ArmorData(
                 id = id,
-                defense = dbl(map, "defense", 0.0),
-                defenseLevel = dbl(map, "defenseLevel", 0.0),
-                speed = dbl(map, "speed", 0.0),
-                machineEfficiency = dbl(map, "machineEfficiency", 0.0),
-                material = str(map, "material", "IRON").trim().ifEmpty { "IRON" },
+                defense = dbl(map, "defense", DEFAULT_ARMOR.defense),
+                defenseLevel = dbl(map, "defenseLevel", DEFAULT_ARMOR.defenseLevel),
+                speed = dbl(map, "speed", DEFAULT_ARMOR.speed),
+                machineEfficiency = dbl(map, "machineEfficiency", DEFAULT_ARMOR.machineEfficiency),
+                material = str(map, "material", DEFAULT_ARMOR.material).trim().ifEmpty { DEFAULT_ARMOR.material },
                 part = parts,
-                durability = dbl(map, "durability", 500.0),
+                durability = dbl(map, "durability", DEFAULT_ARMOR.durability),
                 partConfigured = !declaredParts.isNullOrEmpty(),
             )
         } catch (e: Exception) {
-            devLog("[Gun] 解析 armor 段失败 (id=$id): ${e.message}")
+            GunConfigReader.warn("[Gun] 解析 armor 段失败 (id=$id): ${e.message}")
             null
         }
     }
@@ -388,6 +415,8 @@ object GunConfigParser {
     /**
      * `ammo` 段是否其实是 addon（设计里要求的兼容写法）：
      * 同时含 gunType 与 attributes，且**不含** damage / penetration。
+     *
+     * **已弃用**：仍兼容解析，但 [GunRegistry] 加载时会正式告警，请改写成 `addon` 段。
      */
     fun isAddonShapedAmmo(raw: Map<*, *>?): Boolean {
         if (raw == null) return false
@@ -400,12 +429,23 @@ object GunConfigParser {
 
     // ==================== 缺省推导 ====================
 
-    /** modes 缺省推导：auto=false → [SEMI]；auto=true → [SEMI, AUTO] */
+    /**
+     * modes 缺省推导：auto=false → [SEMI]；auto=true → [SEMI, AUTO]
+     *
+     * 显式配置时**原样保留**（不删、不去重）：物品 NBT 里存的是档位下标，删掉一项后面的档位会整体错位；
+     * 射击分支不认识的模式按半自动处理，所以 `[SINGLE, AUTO]` 这类写法一直能用，这里只告警。
+     */
     private fun modesOf(map: Map<*, *>, auto: Boolean): List<String> {
         val configured = strList(map, "modes")
             ?.map { it.trim().uppercase() }
             ?.filter { it.isNotEmpty() }
-        if (!configured.isNullOrEmpty()) return configured
+        if (!configured.isNullOrEmpty()) {
+            val invalid = configured.filter { it !in KNOWN_MODES }
+            if (invalid.isNotEmpty()) {
+                GunConfigReader.warn("[Gun] 配置项 `modes` 含未知射击模式 $invalid（可用 $KNOWN_MODES），这些档位按半自动处理")
+            }
+            return configured
+        }
         return if (auto) listOf("SEMI", "AUTO") else listOf("SEMI")
     }
 
@@ -414,7 +454,15 @@ object GunConfigParser {
         val configured = strList(map, "addonSlots")
             ?.map { it.trim().uppercase() }
             ?.filter { it.isNotEmpty() }
-        if (!configured.isNullOrEmpty()) return configured
+        if (!configured.isNullOrEmpty()) {
+            val unknown = configured.filter { it !in AddonManager.KNOWN_SLOTS }
+            if (unknown.isNotEmpty()) {
+                GunConfigReader.warn(
+                    "[Gun] 配置项 `addonSlots` 含未知槽位 $unknown（改装菜单只有 ${AddonManager.KNOWN_SLOTS}），这些槽位不会显示"
+                )
+            }
+            return configured
+        }
         return if (category == "pistol") {
             listOf("MUZZLE", "SIGHT", "GRIP", "MAGWELL")
         } else {
@@ -424,30 +472,12 @@ object GunConfigParser {
 
     // ==================== Map 读取小工具 ====================
 
+    // str / dbl / int / bool 统一由 [GunConfigReader] 提供（与 GunSettings 共用同一套规则）。
+
     private fun <T> fail(section: String, id: String, reason: String): T? {
-        devLog("[Gun] 解析 $section 段失败 (id=$id): $reason")
+        GunConfigReader.warn("[Gun] 解析 $section 段失败 (id=$id): $reason")
         return null
     }
-
-    private fun str(map: Map<*, *>, key: String, def: String): String {
-        val value = map[key] ?: return def
-        val text = value.toString()
-        return if (text.isEmpty()) def else text
-    }
-
-    private fun dbl(map: Map<*, *>, key: String, def: Double): Double =
-        map[key]?.toString()?.trim()?.toDoubleOrNull() ?: def
-
-    private fun int(map: Map<*, *>, key: String, def: Int): Int =
-        map[key]?.toString()?.trim()?.toDoubleOrNull()?.toInt() ?: def
-
-    private fun bool(map: Map<*, *>, key: String, def: Boolean): Boolean =
-        when (map[key]?.toString()?.trim()?.lowercase()) {
-            null, "" -> def
-            "true", "yes", "on", "1" -> true
-            "false", "no", "off", "0" -> false
-            else -> def
-        }
 
     private fun sub(map: Map<*, *>, key: String): Map<*, *>? = map[key] as? Map<*, *>
 
@@ -473,7 +503,7 @@ object GunConfigParser {
         val parsed = LinkedHashMap<Int, Double>()
         for ((k, v) in raw) {
             val index = k?.toString()?.trim()?.toDoubleOrNull()?.toInt() ?: continue
-            val value = v?.toString()?.trim()?.toDoubleOrNull() ?: continue
+            val value = v?.toString()?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: continue
             parsed[index] = value
         }
         if (parsed.isEmpty()) return def
@@ -490,6 +520,13 @@ object GunConfigParser {
         val byLevel = ADDON_LEVELS.associateWith { linkedMapOf<String, Double>() }
         for ((k, v) in raw.orEmpty()) {
             val key = k?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            // effectiveAttributes 只汇总 AddonManager.ATTRIBUTE_KEYS 这 9 个键，其余键写了也不生效
+            if (key !in AddonManager.ATTRIBUTE_KEYS) {
+                GunConfigReader.warn(
+                    "[Gun] 配件 $id 的属性 `$key` 不会生效（可用: ${AddonManager.ATTRIBUTE_KEYS.joinToString()}），已忽略"
+                )
+                continue
+            }
             val source = v?.toString()?.trim().orEmpty()
             try {
                 val constant = source.toDoubleOrNull()
@@ -507,7 +544,7 @@ object GunConfigParser {
                 require(values.all(Double::isFinite)) { "结果包含非有限数值" }
                 byLevel.forEach { (level, attributes) -> attributes[key] = values[level] }
             } catch (e: Exception) {
-                devLog("[Gun] 跳过配件 $id 的属性 $key: ${e.message}")
+                GunConfigReader.warn("[Gun] 跳过配件 $id 的属性 $key: ${e.message}")
             }
         }
         return byLevel

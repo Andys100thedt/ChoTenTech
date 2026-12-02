@@ -60,19 +60,36 @@ object MagazineCore {
         null
     }
 
-    /** Stable identifier for one physical magazine, used to bind timed operations. */
-    fun instanceId(magItem: ItemStack): String = try {
-        val tag = magItem.getItemTag()
-        val existed = (tag.getDeep(ROOT) as? ItemTag)
-            ?.get("instanceId")?.asString()?.trim()?.takeIf { it.isNotEmpty() }
-        if (existed != null) return existed
-        // 只有「刚刚生成」这一条路径才写盘；已有身份时是纯读。
-        val created = ensureInstanceId(tag)
-        tag.saveTo(magItem)
-        created
-    } catch (_: Exception) {
-        "${magItem.type}:${magItem.amount}:${readAmmo(magItem).hashCode()}"
+    /**
+     * 取弹匣实例身份；没有就**生成并落盘**到这个 [ItemStack] 对象上。
+     *
+     * 只能在「确定要绑定这只弹匣」的写路径上用（起读条前），扫描请用 [instanceIdOrNull]。
+     * 失败时返回 null（**不**再像旧实现那样拼一个「类型:数量:哈希」的伪身份 ——
+     * 伪身份每次算出来都可能不同，结算时必然对不上，表现为新弹匣第一次换弹必定失败）。
+     *
+     * 注意：落盘的是传入的这个对象；它若是背包里物品的拷贝，调用方还要把它写回槽位
+     * （见 [GunInventoryUtil.ensureMagIdentity]）。
+     */
+    fun ensureInstanceIdOrNull(magItem: ItemStack): String? {
+        instanceIdOrNull(magItem)?.let { return it }
+        return try {
+            val tag = magItem.getItemTag()
+            ensureInstanceId(tag)
+            tag.saveTo(magItem)
+            // 回读确认：saveTo 吞异常 / 物品是只读镜像时，内存里生成的身份并没有真的写进去
+            instanceIdOrNull(magItem)
+        } catch (e: Exception) {
+            devLog { "[Gun] 生成弹匣实例身份失败: ${e.message}" }
+            null
+        }
     }
+
+    /**
+     * 取或生成弹匣实例身份（旧接口，等价于 [ensureInstanceIdOrNull]，失败时返回空串）。
+     *
+     * 空串在所有身份比较里都按「不匹配」处理，绝不放行。
+     */
+    fun instanceId(magItem: ItemStack): String = ensureInstanceIdOrNull(magItem).orEmpty()
 
     /** 取或就地生成身份（只改内存 tag，不 save；由调用方决定何时落盘）。 */
     private fun ensureInstanceId(tag: ItemTag): String {
@@ -220,18 +237,7 @@ object MagazineCore {
      * | < 100% | 几乎满载 |
      * | = 100% | 满 |
      */
-    fun fillText(percent: Double): String {
-        val p = percent.coerceIn(0.0, 1.0)
-        return when {
-            p <= 0.0 -> "<#E08A98>空"
-            p <= 0.2 -> "<#E08A98>所剩无几"
-            p <= 0.4 -> "<#DFBD7C>较少"
-            p <= 0.6 -> "<#DFBD7C>一半"
-            p <= 0.8 -> "<#EFDF8F>较多"
-            p < 1.0 -> "<#8FD4A6>几乎满载"
-            else -> "<#84D1CB>满"
-        }
-    }
+    fun fillText(percent: Double): String = tierText(tierIndex(percent))
 
     /** 百分比 → 七档序号（0=空 … 6=满），[inspectTextOf] 的抖动基于它。 */
     fun tierIndex(percent: Double): Int {
@@ -247,7 +253,7 @@ object MagazineCore {
         }
     }
 
-    /** 七档序号 → 文案（与 [fillText] 同一套颜色）。 */
+    /** 七档序号 → 文案（[fillText] 也走这里，七档文案只此一份）。 */
     fun tierText(index: Int): String = when (index.coerceIn(0, 6)) {
         0 -> "<#E08A98>空"
         1 -> "<#E08A98>所剩无几"
@@ -348,7 +354,7 @@ object MagazineCore {
     }
 
     /**
-     * 拾取冷却判定：`droppedAtMs + lockTicks * 50 > System.currentTimeMillis()`。
+     * 拾取冷却判定：`droppedAtMs + lockTicks * MS_PER_TICK > System.currentTimeMillis()`。
      * 保留旧签名与 `droppedAt` 读取兼容；只有旧世界 tick 字段的物品按已过期处理。
      */
     @Suppress("UNUSED_PARAMETER")
@@ -356,7 +362,7 @@ object MagazineCore {
         if (lockTicks <= 0) return false
         val droppedAtMs = droppedAtMs(item)
         if (droppedAtMs <= 0L) return false
-        return droppedAtMs + lockTicks * 50L > System.currentTimeMillis()
+        return droppedAtMs + lockTicks * GunActionConstants.MS_PER_TICK > System.currentTimeMillis()
     }
 
     // ==================== 内部工具 ====================

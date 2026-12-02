@@ -57,13 +57,16 @@ private fun applyMaxStackSizeReflectively(meta: ItemMeta, stack: Int, source: St
 /**
  * 把物品的最大堆叠设置成 [stack]（读回 meta -> 改 -> 写回）。
  * meta 缺失或 API 不可用时只写日志，不动物品。[source] 仅用于日志前缀。
+ *
+ * @return 是否真的设置成功。**失败时物品仍可能叠堆**：需要「绝不叠堆」语义的调用方
+ *   （例如弹匣）必须另有兜底（弹匣靠构建时写入唯一 `instanceId` + 运行时拒绝 amount != 1）。
  */
-internal fun ItemStack.applyMaxStackSize(stack: Int, source: String) {
+internal fun ItemStack.applyMaxStackSize(stack: Int, source: String): Boolean {
     val meta = this.itemMeta ?: run {
         devLog("$source: item meta is null, max stack size $stack skipped.")
-        return
+        return false
     }
-    if (applyMaxStackSizeReflectively(meta, stack, source)) {
-        this.itemMeta = meta
-    }
+    if (!applyMaxStackSizeReflectively(meta, stack, source)) return false
+    this.itemMeta = meta
+    return true
 }

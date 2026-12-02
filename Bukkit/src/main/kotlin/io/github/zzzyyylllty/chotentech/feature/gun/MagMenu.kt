@@ -10,7 +10,7 @@ import org.bukkit.entity.Player
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.ItemStack
-import java.util.Locale
+import io.github.zzzyyylllty.chotentech.util.devLog
 
 /** 弹匣菜单的交互模式。 */
 enum class MagMenuMode {
@@ -44,7 +44,7 @@ class MagMenuHolder : CTGunMenuHolder {
      *
      * 不能用 `ItemStack#isSimilar`：压/退弹会写 `sertraline_data.mag.ammo`，而该 tag 落在原版
      * `custom_data` 组件里 —— 组件一变 `isSimilar` 就是 false，于是**压第一发就把菜单关掉**。
-     * （见 [GunAction] 里 `ActiveAction.startIdentity` 的同款注释。）
+     * 身份串规则见 [GunInventoryUtil.identityOf]（与读条中断判定同一套）。
      */
     var boundIdentity: String? = null
 
@@ -106,14 +106,23 @@ object MagMenu {
             menuActionBar(player, "<#E08A98>主手不是弹匣，无法打开弹匣操作")
             return
         }
+        if (held.amount != 1) {
+            menuActionBar(player, GunInventoryUtil.STACKED_MAG_MESSAGE)
+            return
+        }
+        // 打开菜单是明确的用户动作：在这里一次性生成并写盘身份，之后渲染 / 点击都只读比较。
+        if (GunInventoryUtil.ensureMagIdentity(player, player.inventory.heldItemSlot, held) == null) {
+            menuActionBar(player, "<#E08A98>弹匣身份写入失败，无法打开弹匣操作")
+            return
+        }
         if (MagDialog.open(player)) return
-        openChest(player, held)
+        openChest(player, player.inventory.itemInMainHand)
     }
 
     /** 箱子版菜单（老服务端的回退路径，也是对话框不可用时的唯一实现）。 */
     private fun openChest(player: Player, held: ItemStack) {
         val holder = MagMenuHolder()
-        holder.boundIdentity = identityOf(held)
+        holder.boundIdentity = GunInventoryUtil.identityOf(held)
         val inventory = Bukkit.createInventory(
             holder,
             SIZE,
@@ -132,7 +141,7 @@ object MagMenu {
 
         val held = player.inventory.itemInMainHand
         val mag = GunRegistry.magOf(held)
-        if (mag == null || holder?.boundIdentity != identityOf(held)) {
+        if (mag == null || holder?.boundIdentity != GunInventoryUtil.identityOf(held)) {
             try {
                 player.closeInventory()
             } catch (_: Exception) {
@@ -141,8 +150,8 @@ object MagMenu {
         }
         val ammo = MagazineCore.readAmmo(held)
         val capacity = mag.capacity.coerceAtLeast(0)
-        val matchingAmmo = GunAction.firstMatchingAmmo(player, mag)
-        val matchingCount = if (matchingAmmo == null) 0 else GunAction.countAmmo(player, matchingAmmo)
+        val matchingAmmo = GunInventoryUtil.firstMatchingAmmo(player, mag)
+        val matchingCount = if (matchingAmmo == null) 0 else GunInventoryUtil.countAmmo(player, matchingAmmo)
         val notFull = ammo.size < capacity
         val canInsert = matchingAmmo != null && matchingCount > 0 && notFull
         val hasAmmo = ammo.isNotEmpty()
@@ -162,7 +171,7 @@ object MagMenu {
                 true,
                 listOf(
                     "<#A9B4C3>查看装填情况（读数可能有一档误差）",
-                    "<#A9B4C3>检视耗时 <#EFDF8F>${num(if (mag.ammoInspectionTime > 0) mag.ammoInspectionTime else 2.0)}s",
+                    "<#A9B4C3>检视耗时 <#EFDF8F>${GunText.num(MagLoadingService.inspectSeconds(mag))}s",
                 ),
                 "",
             ),
@@ -178,7 +187,7 @@ object MagMenu {
                     listOf(
                         "<#A9B4C3>点击背包里的子弹即可压入一发",
                         "<#A9B4C3>再次点击本按钮退出模式",
-                        "<#6E7A8C>移动超过 ${num(GunSettings.magazine.interruptDistance)} 格会退出模式",
+                        "<#6E7A8C>移动超过 ${GunText.num(GunSettings.magazine.interruptDistance)} 格会退出模式",
                     ),
                 )
             } else {
@@ -208,7 +217,7 @@ object MagMenu {
                     listOf(
                         "<#A9B4C3>点击背包任意格即可退出一发到背包",
                         "<#A9B4C3>再次点击本按钮退出模式",
-                        "<#6E7A8C>移动超过 ${num(GunSettings.magazine.interruptDistance)} 格会退出模式",
+                        "<#6E7A8C>移动超过 ${GunText.num(GunSettings.magazine.interruptDistance)} 格会退出模式",
                     ),
                 )
             } else {
@@ -238,7 +247,7 @@ object MagMenu {
                         "<#A9B4C3>快速换弹 " +
                             if (mag.allowFastReload) "<#8FD4A6>允许" else "<#E08A98>不允许"
                     )
-                    val snapshot = GunAction.snapshot(player)
+                    val snapshot = TimedActionRunner.snapshot(player)
                     if (snapshot != null) {
                         add("<#8FD4A6>进行中：${snapshot.type.label} ${snapshot.percent}%")
                     }
@@ -299,7 +308,7 @@ object MagMenu {
     fun handleClick(player: Player, holder: MagMenuHolder, slot: Int) {
         val held = player.inventory.itemInMainHand
         val mag = GunRegistry.magOf(held)
-        if (mag == null || holder.boundIdentity != identityOf(held)) {
+        if (mag == null || holder.boundIdentity != GunInventoryUtil.identityOf(held)) {
             player.closeInventory()
             return
         }
@@ -307,7 +316,7 @@ object MagMenu {
             SLOT_CLOSE -> player.closeInventory()
 
             SLOT_INSPECT -> closeThen(player) {
-                GunAction.inspectMagItem(player, player.inventory.itemInMainHand)
+                MagLoadingService.inspectMagItem(player, player.inventory.itemInMainHand, fromMenu = true)
             }
 
             SLOT_INSERT -> toggleMode(player, holder, MagMenuMode.INSERT)
@@ -316,13 +325,13 @@ object MagMenu {
 
             SLOT_BULK_INSERT -> {
                 exitMode(holder)
-                GunAction.bulkInsert(player, player.inventory.itemInMainHand)
+                MagLoadingService.bulkInsert(player, player.inventory.itemInMainHand, fromMenu = true)
                 refresh(player, holder)
             }
 
             SLOT_BULK_REMOVE -> {
                 exitMode(holder)
-                GunAction.bulkRemove(player, player.inventory.itemInMainHand)
+                MagLoadingService.bulkRemove(player, player.inventory.itemInMainHand, fromMenu = true)
                 refresh(player, holder)
             }
 
@@ -345,7 +354,7 @@ object MagMenu {
 
         val held = player.inventory.itemInMainHand
         val mag = GunRegistry.magOf(held)
-        if (mag == null || holder.boundIdentity != identityOf(held)) {
+        if (mag == null || holder.boundIdentity != GunInventoryUtil.identityOf(held)) {
             exitMode(holder)
             return
         }
@@ -355,10 +364,10 @@ object MagMenu {
                 val stack = event.currentItem ?: return
                 val ammo = GunRegistry.ammoOf(stack) ?: return
                 if (!ammo.caliber.equals(mag.caliber, ignoreCase = true)) return
-                GunAction.insertRound(player, held, ammo.id)
+                MagLoadingService.insertRound(player, held, ammo.id, fromMenu = true)
             }
 
-            MagMenuMode.REMOVE -> GunAction.removeRound(player, held)
+            MagMenuMode.REMOVE -> MagLoadingService.removeRound(player, held, fromMenu = true)
 
             MagMenuMode.NONE -> Unit
         }
@@ -376,20 +385,9 @@ object MagMenu {
             holder.modeStart = player.location.clone()
             return true
         }
+        // 与读条中断同一个判定：先判换世界，再按水平距离比较
         val limit = GunSettings.magazine.interruptDistance.coerceAtLeast(0.0)
-        val now = player.location
-        val tooFar = if (now.world != start.world) {
-            true
-        } else {
-            try {
-                // 只算水平位移：原地起跳 / 上下台阶不该算「走开」（与 GunAction.movedTooFar 同源）。
-                val dx = now.x - start.x
-                val dz = now.z - start.z
-                limit > 0.0 && dx * dx + dz * dz > limit * limit
-            } catch (_: Exception) {
-                false
-            }
-        }
+        val tooFar = exceedsHorizontalDistance(start, player.location, limit)
         if (!tooFar) return true
         exitMode(holder)
         menuActionBar(player, "<#E08A98>移动过远，已退出压弹 / 退弹模式")
@@ -407,7 +405,7 @@ object MagMenu {
     private fun toggleMode(player: Player, holder: MagMenuHolder, mode: MagMenuMode) {
         val held = player.inventory.itemInMainHand
         val mag = GunRegistry.magOf(held) ?: return
-        if (holder.boundIdentity != identityOf(held)) return
+        if (holder.boundIdentity != GunInventoryUtil.identityOf(held)) return
         if (holder.mode == mode) {
             exitMode(holder)
             val label = if (mode == MagMenuMode.INSERT) "压弹" else "退弹"
@@ -418,8 +416,8 @@ object MagMenu {
         val ammo = MagazineCore.readAmmo(held)
         when (mode) {
             MagMenuMode.INSERT -> {
-                val matching = GunAction.firstMatchingAmmo(player, mag)
-                if (matching == null || GunAction.countAmmo(player, matching) <= 0) {
+                val matching = GunInventoryUtil.firstMatchingAmmo(player, mag)
+                if (matching == null || GunInventoryUtil.countAmmo(player, matching) <= 0) {
                     menuActionBar(player, "<#E08A98>背包里没有匹配 ${mag.caliber} 的子弹")
                     return
                 }
@@ -445,22 +443,11 @@ object MagMenu {
         refresh(player, holder)
     }
 
-    /**
-     * 物品身份串：`m:<弹匣ID>:<instanceId>`。
-     *
-     * 老弹匣可能还没有 `instanceId`（[MagazineCore.writeAmmo] 首次写入时才补），
-     * 此时退化成只比弹匣 ID —— 没办法区分两把同 ID 弹匣，但也绝不会因为「压了一发」而误判。
-     */
-    private fun identityOf(held: ItemStack): String {
-        val mag = GunRegistry.magOf(held) ?: return ""
-        val instance = MagazineCore.instanceId(held)
-        return if (instance.isBlank()) "m:${mag.id}" else "m:${mag.id}:$instance"
-    }
-
     private fun refresh(player: Player, holder: MagMenuHolder) {
         try {
             render(player, holder.getInventory())
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            devLog { "[Gun] 刷新弹匣菜单失败: ${e.message}" }
         }
     }
 
@@ -471,13 +458,4 @@ object MagMenu {
         }
     }
 
-    private fun num(value: Double): String {
-        if (!value.isFinite()) return value.toString()
-        val rounded = Math.round(value * 10.0) / 10.0
-        return if (rounded == rounded.toLong().toDouble()) {
-            rounded.toLong().toString()
-        } else {
-            String.format(Locale.US, "%.1f", rounded)
-        }
-    }
 }

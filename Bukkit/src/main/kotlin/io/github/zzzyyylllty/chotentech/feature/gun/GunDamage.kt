@@ -1,6 +1,5 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
-import io.github.zzzyyylllty.chotentech.data.getData
 import io.github.zzzyyylllty.chotentech.util.devLog
 import io.github.zzzyyylllty.chotentech.damage.DamageManager
 import io.github.zzzyyylllty.chotentech.damage.DamageType
@@ -13,17 +12,18 @@ import org.bukkit.event.entity.EntityDamageEvent
 import org.bukkit.metadata.FixedMetadataValue
 import taboolib.common.platform.event.EventPriority
 import taboolib.common.platform.event.SubscribeEvent
-import java.util.concurrent.ConcurrentHashMap
 import taboolib.platform.BukkitPlugin
+import java.util.UUID
 import kotlin.random.Random
 
 /**
  * 子弹命中结算。
  *
- * P1 的结算链（护甲段 **不做**，留给 P5）：
+ * 结算链：
+ * 0. 目标不可伤害（创造 / 旁观 / invulnerable）→ 整体作废（先判，再解析护甲）
  * 1. 距离衰减
- * 2. 暴击（`ammo.critChance`，×1.5）
- * 3. 通用物理减免 [DamageManager.calculateDamage]（走现有伤害类型系统）
+ * 2. 暴击（`ammo.critChance`，倍率 `combat.crit-multiplier`，默认 ×1.5）
+ * 3. 护甲减伤 [ArmorManager.mitigate]（护甲件按「一次开火」缓存）或通用物理减免 [DamageManager.calculateDamage]
  * 4. `target.damage(...)`，施加前后挂/摘 `chotentech_gun_hit` metadata，
  *    让 [io.github.zzzyyylllty.chotentech.listener.AttackListener] 不再二次结算
  * 5. 由通用致命伤拦截器结算肢体韧性
@@ -55,8 +55,10 @@ object GunDamage {
 
     /** 一次 damage() 调用的取消状态；嵌套伤害必须各自拥有独立上下文。 */
     private data class HitContext(
-        val targetId: java.util.UUID,
+        val targetId: UUID,
         var cancelled: Boolean = false,
+        /** 伤害被原版无敌帧吞掉（没有派发伤害事件）。 */
+        var swallowed: Boolean = false,
     )
 
     /**
@@ -64,6 +66,82 @@ object GunDamage {
      * 保证监听器触发嵌套伤害时，内层调用不会覆盖或清理外层调用的状态。
      */
     private val hitContexts = ThreadLocal.withInitial { ArrayDeque<HitContext>() }
+
+    // ==================== 无敌帧放行 ====================
+
+    /**
+     * 目标身上「最近一次枪械命中」的记录。
+     *
+     * [cause] 是那次命中生效后目标的 `lastDamageCause`（事件对象本身）：之后只要目标又吃了
+     * 任何别的伤害，`lastDamageCause` 就会换成别的对象，据此判断当前的无敌帧是不是我们留下的。
+     */
+    private class IframeStamp(
+        val shotId: Long,
+        val shooter: UUID,
+        val cause: EntityDamageEvent?,
+        val tick: Long,
+    )
+
+    /** 目标 uuid → 最近一次枪械命中（只在主线程读写）。 */
+    private val iframeStamps = HashMap<UUID, IframeStamp>()
+
+    /**
+     * 是否跳过原版无敌帧（纯函数，便于单测）。
+     *
+     * 原版 `LivingEntity.hurt()` 在 `noDamageTicks > maxNoDamageTicks/2` 且伤害不高于上一击时
+     * 直接返回、连事件都不派发 —— 霰弹同 tick 的第 2..N 颗弹丸会全部失效。
+     * 以前的修法是「每颗弹丸都清零无敌帧」，这同时绕过了近战、怪物、别的射手造成的无敌帧。
+     *
+     * 现在只在**当前无敌帧确实来自枪械命中**时放行，并且：
+     * - 同一次开火（同一 shotId，霰弹的多颗弹丸）之间永远放行；
+     * - 同一射手的不同开火之间，由 `combat.invulnerability.same-shooter-bypass` 决定
+     *   （默认放行，否则连发武器在 10 tick 无敌窗口里的后续子弹会被原版吞掉）。
+     */
+    internal fun iframeBypass(
+        iframesFromGun: Boolean,
+        sameShot: Boolean,
+        sameShooter: Boolean,
+        allowSameShooter: Boolean,
+    ): Boolean = iframesFromGun && (sameShot || (allowSameShooter && sameShooter))
+
+    private fun shouldBypassIframes(target: LivingEntity, bullet: Bullet, tick: Long): Boolean {
+        if (target.noDamageTicks <= 0) return false
+        val stamp = iframeStamps[target.uniqueId] ?: return false
+        val fromGun = stamp.cause?.let { cause ->
+            try {
+                target.lastDamageCause === cause
+            } catch (_: Exception) {
+                false
+            }
+        } ?: (stamp.tick == tick)
+        return iframeBypass(
+            iframesFromGun = fromGun,
+            sameShot = bullet.shotId > 0L && stamp.shotId == bullet.shotId,
+            sameShooter = stamp.shooter == bullet.owner,
+            allowSameShooter = GunTuning.sameShooterIframeBypass,
+        )
+    }
+
+    private fun recordStamp(target: LivingEntity, bullet: Bullet, tick: Long) {
+        if (iframeStamps.size > 512) {
+            iframeStamps.entries.removeIf { tick - it.value.tick > 40L }
+        }
+        val cause = try {
+            target.lastDamageCause
+        } catch (_: Exception) {
+            null
+        }
+        iframeStamps[target.uniqueId] = IframeStamp(bullet.shotId, bullet.owner, cause, tick)
+    }
+
+    /** 清掉某个实体的无敌帧记录（玩家下线 / 关服时可调用）。 */
+    fun forget(entityId: UUID) {
+        iframeStamps.remove(entityId)
+    }
+
+    fun clearAll() {
+        iframeStamps.clear()
+    }
 
     /** 在 Bukkit damage() 同步派发完成后，只更新当前目标对应的最内层上下文。 */
     @SubscribeEvent(priority = EventPriority.MONITOR)
@@ -105,22 +183,37 @@ object GunDamage {
         hitPoint: Location,
         hitDistance: Double = bullet.traveled,
     ) {
+        // 目标不可伤害时整体作废：原版对创造模式玩家 / `invulnerable` 实体根本不会派发
+        // `EntityDamageEvent`，`observeDamage` 收不到取消信号，于是后面的护甲损耗、
+        // 击退、命中音效都会错误发生。
+        //
+        // 为什么在调用前判断而不是看 `damage()` 的返回值：这个 API 版本里
+        // `damage(double, Entity)` 返回 `Unit`（只有 `damage(double)` 返回 Boolean），
+        // 带着射手调用时拿不到结果，所以必须提前判定。
+        // 放在最前面：不可伤害的目标连护甲 NBT 都不必解析。
+        if (target.isInvulnerable || (target is Player && target.gameMode.isInvulnerable)) {
+            devLog { "[Gun] 命中目标不可伤害，跳过结算 target=${target.type}" }
+            return
+        }
+
+        val tick = GunBallistics.currentTick
         val range = bullet.gun.attributes.range
         var damage = bullet.damage * distanceFactor(hitDistance, range)
 
         // 暴击
         val crit = Random.nextDouble() * 100.0 < bullet.ammo.critChance
         if (crit) {
-            damage *= 1.5
+            damage *= GunTuning.critMultiplier
         }
 
         // P5：mitigate 只计算，耐久由这里显式落盘。关闭替代模式时仍计算本次护甲损耗，
         // 但最终伤害保持 P1 的通用物理减免，且不使用护甲减伤。
+        // 护甲件按「一次开火 × 目标」缓存：霰弹 8 颗弹丸只解析一次 4 个装备槽的 NBT。
         val raw = damage
-        val mitigation = ArmorManager.mitigate(raw, bullet.ammo, target, hitPoint, crit)
+        val armorPieces = ArmorManager.piecesForShot(target, bullet.shotId, tick)
+        val mitigation = ArmorManager.mitigate(raw, bullet.ammo, target, hitPoint, crit, armorPieces)
         val part = ArmorManager.hitPart(target, hitPoint)
-        // 直接复用 mitigate 内部的护甲件：再调一次 pieces(target) 等于每发子弹多扫一遍
-        // 装备槽 + NBT（霰弹 8 颗弹丸就是 16 次），两次结果还可能不一致。
+        // 直接复用 mitigate 内部筛出的护甲件，减伤与耐久扣减保证是同一套护甲。
         val covered = mitigation.pieces
 
         if (GunSettings.armor.replacesAttributeDefense) {
@@ -137,10 +230,10 @@ object GunDamage {
 
         if (!damage.isFinite() || damage <= 0.0) {
             droppedZero++
-            devLog(
-                "[Gun] 命中结算被丢弃：伤害=$damage（原始=$raw，衰减后=${"%.2f".format(damage)} " +
-                    "护甲减伤=${mitigation.damage}，替换防御=${GunSettings.armor.replacesAttributeDefense}）",
-            )
+            devLog {
+                "[Gun] 命中结算被丢弃：伤害=$damage（原始=$raw，" +
+                    "护甲减伤=${mitigation.damage}，替换防御=${GunSettings.armor.replacesAttributeDefense}）"
+            }
             return
         }
 
@@ -158,23 +251,6 @@ object GunDamage {
         // 施加伤害（打标记 → 结算 → 摘标记），以当前这一次同步 damage() 调用确认事件是否取消。
         // Bukkit 的生命值不是可靠的“命中结果”：吸收心、无敌帧和其它伤害插件
         // 都可能让生命值不下降，但伤害调用本身仍已被处理。
-        //
-        // 但 `damage()` 的**布尔返回值**必须用上：它返回 false 只有两种情况 ——
-        // 目标处于创造模式 / 无敌（`invulnerable`），或本次调用被 `EntityDamageEvent` 取消。
-        // 前者根本不会派发事件，`observeDamage` 也就永远看不到，于是原先这套逻辑会把
-        // 「对着创造模式玩家开枪」当成命中生效：扣护甲耐久、推击退、播命中音效。
-        // 目标不可伤害时整体作废：原版对创造模式玩家 / `invulnerable` 实体根本不会派发
-        // `EntityDamageEvent`，`observeDamage` 收不到取消信号，于是后面的护甲损耗、
-        // 击退、命中音效都会错误发生。
-        //
-        // 为什么在调用前判断而不是看 `damage()` 的返回值：这个 API 版本里
-        // `damage(double, Entity)` 返回 `Unit`（只有 `damage(double)` 返回 Boolean），
-        // 带着射手调用时拿不到结果，所以必须提前判定。
-        if (target.isInvulnerable || (target is Player && target.gameMode.isInvulnerable)) {
-            devLog("[Gun] 命中目标不可伤害，跳过结算 target=${target.type} 伤害=$damage")
-            return
-        }
-
         val context = HitContext(target.uniqueId)
         settlements++
         val contexts = hitContexts.get()
@@ -184,17 +260,20 @@ object GunDamage {
                 target.setMetadata(HIT_METADATA, FixedMetadataValue(plugin, true))
                 target.setMetadata("chotentech_body_hit", FixedMetadataValue(plugin, hitPoint.clone()))
             }
-            // 同 tick 的多颗弹丸（霰弹）会撞上原版无敌帧：LivingEntity.hurt() 在
-            // noDamageTicks > invulnerableDuration/2 且 amount <= lastDamage 时直接返回、且
-            // 不触发 EntityDamageEvent，于是第 2..N 颗弹丸完全无效（鹿弹 8×9 实际只结算 9）。
-            // 每颗弹丸结算前清零无敌帧，让多弹丸按颗数叠加。
-            if (target.noDamageTicks > 0) target.noDamageTicks = 0
+            // 同 tick 的多颗弹丸（霰弹）会撞上原版无敌帧（详见 [iframeBypass]）：
+            // 只有当前无敌帧是枪械命中留下的、且属于同一次开火（或同一射手，可配置）时才清零，
+            // 其它来源造成的无敌帧保持原版行为。
+            if (shouldBypassIframes(target, bullet, tick)) target.noDamageTicks = 0
+            val causeBefore = target.lastDamageCause
             if (shooter != null) {
                 target.damage(damage, shooter)
             } else {
                 target.damage(damage)
             }
-            !context.cancelled
+            // 没放行的命中撞上别的来源留下的无敌帧时，原版直接吞掉、不派发事件 ——
+            // lastDamageCause 不会更新。此时不能当成「已命中」：不扣护甲、不击退、不记 stamp。
+            context.swallowed = target.lastDamageCause === causeBefore
+            !context.cancelled && !context.swallowed
         } catch (_: Exception) {
             false
         } finally {
@@ -214,14 +293,15 @@ object GunDamage {
         }
         // 此前已在调用前判定目标可伤害，所以这里只需看事件是否被取消。
         if (!outcome) {
-            devLog(
+            devLog {
                 "[Gun] 命中结算被打断 target=${target.type} 伤害=$damage " +
-                    "cancelled=${context.cancelled}（事件被其它监听器取消，或 damage() 抛异常）",
-            )
+                    "cancelled=${context.cancelled} swallowed=${context.swallowed}（事件被取消 / 被无敌帧吞掉 / damage() 抛异常）"
+            }
             return
         }
         appliedCount++
-        devLog("[Gun] 命中生效 target=${target.type} 伤害=${"%.2f".format(damage)} 暴击=$crit")
+        recordStamp(target, bullet, tick)
+        devLog { "[Gun] 命中生效 target=${target.type} 伤害=${"%.2f".format(damage)} 暴击=$crit" }
 
         // 只有伤害实际生效才消耗护甲耐久。
         ArmorManager.applyDurabilityLoss(target, part, mitigation.armorDurabilityLoss, covered)

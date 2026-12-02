@@ -142,7 +142,7 @@ object ArmorManager {
             "STEEL" -> ArmorMaterial(key, 0.85, "IRON_INGOT", 2.0)
             "LEATHER" -> ArmorMaterial(key, 1.4, "LEATHER", -5.0)
             else -> {
-                devLog("[Gun] 未知护甲材质 $name，按 IRON 结算")
+                devLog { "[Gun] 未知护甲材质 $name，按 IRON 结算" }
                 GunSettings.armor.materials["IRON"]
                     ?: ArmorMaterial("IRON", 1.0, "IRON_INGOT", 0.0)
             }
@@ -150,9 +150,22 @@ object ArmorManager {
         return fallback
     }
 
-    fun mitigate(raw: Double, ammo: AmmoData, target: LivingEntity, hitPoint: Location, crit: Boolean): Mitigation {
+    /**
+     * 护甲减伤。
+     *
+     * @param preloaded 调用方已经取好的护甲件（同一次开火内的缓存，见 [piecesForShot]）；
+     *   为 null 时现场扫描一次装备槽
+     */
+    fun mitigate(
+        raw: Double,
+        ammo: AmmoData,
+        target: LivingEntity,
+        hitPoint: Location,
+        crit: Boolean,
+        preloaded: List<ArmorPiece>? = null,
+    ): Mitigation {
         val part = hitPart(target, hitPoint)
-        val covered = pieces(target).filter { covers(it, part) && it.durability > 0.0 }
+        val covered = (preloaded ?: pieces(target)).filter { covers(it, part) && it.durability > 0.0 }
         if (covered.isEmpty()) {
             return Mitigation(raw, true, Double.POSITIVE_INFINITY, 0.0, false, emptyList())
         }
@@ -166,37 +179,124 @@ object ArmorManager {
         val effDef = armorDef * (0.5 + 0.5 * durRatio)
         val effLevel = armorLevel * (0.5 + 0.5 * durRatio)
         val penRatio = ammo.penetration / max(effLevel, 1.0)
-        val pierceChance = ((penRatio - 0.35) / 0.9).coerceIn(0.0, 1.0)
-        val pierced = penRatio >= 1.25 || Random.nextDouble() < pierceChance
+        val pierced = penRatio >= GunTuning.armorPierceGuaranteedRatio || Random.nextDouble() < pierceChance(penRatio)
         val durabilityMult = covered.map { material(it.data.material).durabilityMult }.average()
-        var loss = ammo.armorDamage * durabilityMult * (1.0 + penRatio * 0.5)
+        var loss = ammo.armorDamage * durabilityMult * (1.0 + penRatio * GunTuning.armorPenetrationDurabilityFactor)
 
         val damage: Double
         if (pierced) {
-            damage = raw * (1.0 - effDef / (effDef + 100.0) * 0.5)
-            loss *= 1.2
+            damage = raw * piercedDamageRatio(effDef)
+            loss *= GunTuning.armorPiercedDurabilityMult
         } else {
-            damage = raw * 0.2
+            damage = raw * blockedLeakRatio(effDef, penRatio)
         }
-        if (crit) loss *= 1.1
+        if (crit) loss *= GunTuning.armorCritDurabilityMult
         // 把用过的护甲件一并交回去，调用方不必再扫描一遍装备槽
         return Mitigation(damage, pierced, penRatio, loss, true, covered)
     }
 
-    /** 按 defense 占比分摊；零防御护甲均摊，并在跨 0 的那次提示破碎。 */
+    /** 击穿概率：穿甲比低于 `pierce-min-ratio` 为 0，之后在 `pierce-span` 区间内线性爬升到 1。 */
+    internal fun pierceChance(penRatio: Double): Double {
+        if (penRatio >= GunTuning.armorPierceGuaranteedRatio) return 1.0
+        return ((penRatio - GunTuning.armorPierceMinRatio) / GunTuning.armorPierceSpan.coerceAtLeast(1e-6))
+            .coerceIn(0.0, 1.0)
+    }
+
+    /** 击穿后剩余伤害比例：`1 - def / (def + ref) * maxReduction`。 */
+    internal fun piercedDamageRatio(effDef: Double): Double {
+        val def = effDef.coerceAtLeast(0.0)
+        return 1.0 - def / (def + GunTuning.armorPiercedDefenseRef) * GunTuning.armorPiercedMaxReduction
+    }
+
+    /**
+     * 未击穿时的漏伤比例。
+     *
+     * 以前固定 `raw * 0.2`，与护甲防御、穿甲差额都无关（8 防御的皮甲和 46 防御的重甲挡下的伤害一样）。
+     * 现在：
+     * ```
+     * leak = base * (1 + (defensePivot - effDef) / 100 * defenseWeight)
+     *             * (1 + (penRatio - penPivot) * penWeight)
+     *      → clamp(min, max)
+     * ```
+     * 防御越高漏得越少、子弹越接近击穿漏得越多。默认参数下中档护甲（防御 25、穿甲比 0.8）
+     * 正好是原来的 0.2，示例护甲的漏伤落在约 0.15 ~ 0.25 之间。
+     */
+    internal fun blockedLeakRatio(effDef: Double, penRatio: Double): Double {
+        val defTerm = 1.0 + (GunTuning.blockedLeakDefensePivot - effDef.coerceAtLeast(0.0)) / 100.0 *
+            GunTuning.blockedLeakDefenseWeight
+        val pen = if (penRatio.isFinite()) penRatio.coerceAtLeast(0.0) else GunTuning.armorPierceGuaranteedRatio
+        val penTerm = 1.0 + (pen - GunTuning.blockedLeakPenetrationPivot) * GunTuning.blockedLeakPenetrationWeight
+        val leak = GunTuning.blockedLeakBase * defTerm.coerceAtLeast(0.0) * penTerm.coerceAtLeast(0.0)
+        return leak.coerceIn(GunTuning.blockedLeakMin, GunTuning.blockedLeakMax)
+    }
+
+    /**
+     * 按 defense 占比分摊；零防御护甲均摊，并在跨 0 的那次提示破碎。
+     *
+     * 若这些护甲件来自开火级缓存（[piecesForShot]），扣完后把缓存里的耐久同步成新值，
+     * 否则同一次开火的下一颗弹丸会拿旧耐久再算一次、把这次的损耗覆盖掉。
+     */
     fun applyDurabilityLoss(target: LivingEntity, part: String, loss: Double, covered: List<ArmorPiece>) {
         if (loss <= 0.0 || !loss.isFinite() || covered.isEmpty()) return
         val totalDefense = covered.sumOf { it.data.defense.coerceAtLeast(0.0) }
         var broke = false
+        val updated = HashMap<String, ArmorPiece>()
         for (piece in covered) {
+            // 不信任 piece.item（可能来自开火级缓存，是旧引用）：重新读槽位，
+            // 确认还是同一种护甲才写；耐久以槽位里的当前值为准，不覆盖期间的其它损耗。
+            val current = slotItem(target, piece.slot) ?: continue
+            if (GunRegistry.armorOf(current)?.id != piece.data.id) continue
+            val before = durability(current, piece.data)
             val share = if (totalDefense > 0.0) piece.data.defense.coerceAtLeast(0.0) / totalDefense
             else 1.0 / covered.size
-            val next = (piece.durability - loss * share).coerceIn(0.0, piece.maxDurability)
-            writeDurability(piece.item, next)
-            writeBack(target, piece)
-            if (piece.durability > 0.0 && next <= 0.0) broke = true
+            val next = (before - loss * share).coerceIn(0.0, piece.maxDurability)
+            writeDurability(current, next)
+            val fresh = piece.copy(item = current, durability = next)
+            writeBack(target, fresh)
+            updated[piece.slot] = fresh
+            if (before > 0.0 && next <= 0.0) broke = true
+        }
+        shotCache[target.uniqueId]?.let { cached ->
+            cached.pieces = cached.pieces.map { piece -> updated[piece.slot] ?: piece }
         }
         if (broke) notifyBroken(target, part)
+    }
+
+    // ==================== 开火级护甲缓存 ====================
+
+    /** 同一次开火（shotId）内对同一目标复用的护甲件；[tick] 用于让跨 tick 的旧缓存失效。 */
+    private class ShotPieces(val shotId: Long, val tick: Long, @Volatile var pieces: List<ArmorPiece>)
+
+    /** 目标 uuid → 最近一次开火的护甲快照（只在主线程读写）。 */
+    private val shotCache = HashMap<UUID, ShotPieces>()
+
+    /**
+     * 同一次开火内复用护甲件：霰弹 8 颗弹丸打同一个目标，只解析一次 4 个装备槽的 NBT。
+     *
+     * 缓存只在「同一 shotId 且同一 tick 或下一 tick」内有效，避免玩家换装后还用旧护甲。
+     * [shotId] <= 0（非开火来源）时不缓存。
+     */
+    fun piecesForShot(target: LivingEntity, shotId: Long, tick: Long): List<ArmorPiece> {
+        if (shotId <= 0L) return pieces(target)
+        val cached = shotCache[target.uniqueId]
+        if (cached != null && cached.shotId == shotId && tick - cached.tick in 0L..1L) return cached.pieces
+        val fresh = pieces(target)
+        if (shotCache.size > 256) shotCache.entries.removeIf { tick - it.value.tick > 1L }
+        shotCache[target.uniqueId] = ShotPieces(shotId, tick, fresh)
+        return fresh
+    }
+
+    private fun slotItem(target: LivingEntity, slot: String): ItemStack? = try {
+        val equipment = target.equipment
+        when (slot) {
+            "HEAD" -> equipment?.helmet
+            "BODY" -> equipment?.chestplate
+            "LEGS" -> equipment?.leggings
+            "FEET" -> equipment?.boots
+            else -> null
+        }
+    } catch (_: Exception) {
+        null
     }
 
     private fun writeBack(target: LivingEntity, piece: ArmorPiece) {
@@ -225,10 +325,12 @@ object ArmorManager {
     /** 清理破碎提示节流缓存（玩家下线 / 关服时调用，避免按 UUID 长期残留）。 */
     fun clearNotice(player: Player) {
         brokenNoticeAt.remove(player.uniqueId)
+        shotCache.remove(player.uniqueId)
     }
 
     fun clearNotices() {
         brokenNoticeAt.clear()
+        shotCache.clear()
     }
 
     /** 仅完全破碎的护甲可修；调用方负责材料校验与消耗。 */
