@@ -312,13 +312,18 @@ private object MagDialogImpl {
         } else {
             mmUtil.deserialize("<#6E7A8C>$label</#6E7A8C>")
         }
+        // 在**构建界面时**就把绑定的弹匣身份记下来：点击时再取，拿到的是玩家此刻手里那只，
+        // 等于没有绑定（玩家换过弹匣后旧按钮照样生效）。
+        val bound = binding(player)
         return ActionButton.builder(labelComponent)
             .tooltip(tipComponent)
             .width(BUTTON_WIDTH)
             .action(
                 DialogAction.customClick(
                     { _, audience ->
-                        runAction(audience as? Player ?: player, enabled, disabledTip, action)
+                        runAction(
+                            audience as? Player ?: player, bound, enabled, disabledTip, action,
+                        )
                     },
                     options(),
                 ),
@@ -326,9 +331,29 @@ private object MagDialogImpl {
             .build()
     }
 
+    /**
+     * 按钮绑定的弹匣身份（开界面时捕获）。
+     *
+     * 对话框回调的生命周期比「手里这只弹匣」长得多：界面开着、玩家把弹匣换到另一只
+     * （或从箱子里拿了同型号的另一只）之后，旧按钮仍然可点。箱子版菜单用 boundIdentity
+     * 挡掉了这种情况，对话框版以前只检查「主手是不是弹匣」，于是可以对着另一只弹匣执行压弹 /
+     * 退弹。这里用与箱子版相同的身份串做绑定；没有实例身份时退化成弹匣 ID。
+     */
+    private fun binding(player: Player): String {
+        val held = try {
+            player.inventory.itemInMainHand
+        } catch (_: Exception) {
+            return ""
+        }
+        return GunInventoryUtil.identityOf(held).ifEmpty {
+            GunRegistry.magOf(held)?.let { "mag:${it.id}" } ?: ""
+        }
+    }
+
     /** 点击回调统一入口：不可用只提示；可用则执行（异常不外泄到客户端回调线程）。 */
     private fun runAction(
         target: Player,
+        expectedBinding: String,
         enabled: Boolean,
         disabledReason: String,
         action: (Player) -> Unit,
@@ -345,6 +370,11 @@ private object MagDialogImpl {
             if (!target.isOnline) return@submit
             if (GunRegistry.magOf(target.inventory.itemInMainHand) == null) {
                 GunText.prompt(target, "<#E08A98>主手已经不是弹匣了")
+                return@submit
+            }
+            // 界面打开时绑定的那只弹匣已经不在主手：按钮作废
+            if (expectedBinding.isNotEmpty() && binding(target) != expectedBinding) {
+                GunText.prompt(target, "<#E08A98>这个操作属于另一只弹匣，请重新打开界面")
                 return@submit
             }
             try {

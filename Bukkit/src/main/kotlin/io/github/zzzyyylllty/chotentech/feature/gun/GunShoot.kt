@@ -278,8 +278,13 @@ object GunShoot {
 
     // ==================== 扳机 ====================
 
-    /** 最后输入时间仅用于断线保护；正常松开由 packetevents 立即停止。 */
-    private const val AUTO_TRIGGER_TIMEOUT_MS = 1000L
+    /**
+     * 「按住」超时兜底（毫秒）。可配置：`combat.fire.auto-hold-timeout-ms`（见 [GunTuning.autoHoldTimeoutMs]）。
+     *
+     * 原版客户端对着方块按住时会发 ABORT_DESTROY_BLOCK（松开即时停止），但对空气按住
+     * 只有挥臂包、没有松手包 —— 所以超时值同时决定「点一下会多打多久」。
+     */
+    private val autoTriggerTimeoutMs: Long get() = GunTuning.autoHoldTimeoutMs
 
     /** Bukkit 单击入口；真正持续按压由 packetevents 单独续期。 */
     fun onTrigger(player: Player, held: ItemStack) = handleTrigger(player, held, renewAuto = false)
@@ -321,7 +326,7 @@ object GunShoot {
                 val now = System.currentTimeMillis()
                 if (renewAuto) {
                     state.autoFiring = true
-                    state.triggerUntilMs = now + AUTO_TRIGGER_TIMEOUT_MS
+                    state.triggerUntilMs = now + autoTriggerTimeoutMs
                 }
                 state.burstRemaining = 0
                 // AUTO is advanced only by tickFire; packet repeats renew the held trigger.
@@ -363,6 +368,12 @@ object GunShoot {
         var fired = 0
         while (fired < maxShots) {
             if (state.burstRemaining <= 0 && !state.autoFiring) break
+            // 持续射击时先看一眼射速闸门：没到下一发就别开整条流水线
+            // （effectiveGunFor 要解析配件 NBT + 查层级，慢枪 65rpm 时每发能被白白多跑十几遍）。
+            if (!(fromInput && fired == 0)) {
+                val clock = fireClocks[player.uniqueId]
+                if (clock != null && !fireReady(clock.nextShotAt, GunBallistics.currentTick)) break
+            }
             // 持续射击里「还没到下一发」是常态，不弹射速提示；玩家刚按下（点射起手）那一发照常提示
             val result = tryShoot(player, held, continuous = !(fromInput && fired == 0))
             if (state.burstRemaining > 0) {
@@ -467,18 +478,27 @@ object GunShoot {
         if (state.heatLocked) {
             if (ctx.currentHeat < unlockHeat) {
                 state.heatLocked = false
+                // 惩罚写在物品上：解锁也要落盘，否则重登后仍被锁
+                GunHeatTracker.persistHeldPenalty(player, state)
             } else {
                 return Deny.HEAT_LOCK
             }
         }
         if (ctx.currentHeat >= ctx.heatCapacity - 1e-6) {
             state.heatLocked = true
+            GunHeatTracker.persistHeldPenalty(player, state)
             return Deny.HEAT_FULL
         }
 
         ctx.heatTier = GunSettings.heatTier(ctx.currentHeat, ctx.heatCapacity)
-        // 正常情况下严重档已经被强制停火接管；这里是双保险
-        if (ctx.heatTier >= 3) return Deny.HEAT_TIER
+        // 严重档**不禁止**开火。按配置语义，进入严重档只是一次 `severe-stop-ms` 的强制停火
+        // （由 GunHeatTracker 在档位升高时设置），之后以 rate-mult[3] 的更低射速继续打；
+        // 真正的硬闸门是「热量触顶 → heatLocked」，降到 unlock-ratio 以下才解。
+        //
+        // 以前这里 `return Deny.HEAT_TIER` 把两者全盖掉了：热量一旦到 80% 就再也打不出一发，
+        // 而冷却速度又不足以降到 80% 以下则要干等 —— rate-mult[3]、严重档散布/卡壳、
+        // 触顶锁定、unlock-ratio、severe-stop-ms 全部成了死配置，玩家看到的是
+        // 「打十几发就锁死一会儿，再打一发又锁死」的锯齿手感。
 
         // 射速闸门（P3：热量档位越低越快，越高越慢）
         //
@@ -602,7 +622,8 @@ object GunShoot {
         // 散布（P3：耐久削弱 + 连发增长 + ADS/scope）
         val spreadDegrees = computeSpread(
             ctx.player, gun, ammo, ctx.state.ads, ctx.heatTier, working.durability, ctx.state.shotIndex,
-            AddonManager.zoom(ctx.held),
+            // 散布收窄只认「显式配置的缩放」（枪的 usage.zoom / 瞄具倍率），与视野倍率保持同一套规则
+            GunAim.spreadZoom(gun, ctx.held),
         )
 
         // 热量（每发热量已含环境修正）
@@ -672,7 +693,7 @@ object GunShoot {
         }
 
         // 音效 / 枪口粒子：suppressor > 0 的最小值即消音倍率，无配件为 1。
-        val suppressor = AddonManager.suppressor(held).coerceIn(0.0, 1.0)
+        val suppressor = AddonManager.suppressor(held, gun).coerceIn(0.0, 1.0)
         playSound(player, GunSettings.sounds.fire, suppressor.toFloat(), 1.0f)
         try {
             player.world.spawnParticle(Particle.SMOKE, origin, if (suppressor < 1.0) 1 else 3, 0.05, 0.05, 0.05)
@@ -828,7 +849,12 @@ object GunShoot {
         for (entity in nearby) {
             if (entity !is LivingEntity) continue
             if (entity == player || entity.isDead) continue
-            if (entity is Player && entity.gameMode == GameMode.SPECTATOR) continue
+            // 不可伤害的目标不参与选靶：否则冷却会被「选中一个打不动的目标」白白浪费，
+            // 反而跳过它身后真正能打到的那个。
+            if (entity.isInvulnerable) continue
+            if (entity is Player &&
+                (entity.gameMode == GameMode.SPECTATOR || entity.gameMode == GameMode.CREATIVE)
+            ) continue
             val target = entity
             val center = target.location.clone().add(0.0, target.height / 2.0, 0.0)
             val toTarget = center.toVector().subtract(eye.toVector())
@@ -919,8 +945,16 @@ object GunShoot {
         return floor + (1.0 - floor) * durabilityRatio.coerceIn(0.0, 1.0)
     }
 
-    /** 水平速度阈值判断「移动中」（客户端 velocity 在无输入时会衰减到 0，阈值取 0.05）。 */
+    /**
+     * 「移动中」判定。
+     *
+     * 优先用 1 tick 循环记录的位移（见 [PlayerGunSession.trackMovement]）：玩家的
+     * `getVelocity()` 在正常走路时几乎为 0，以前 `spread.moving` 基本永远不生效。
+     * 还没采样到足够数据时回退到旧的 velocity 判断。
+     */
     private fun isMoving(player: Player): Boolean {
+        val session = PlayerGunSessions.peek(player)
+        if (session != null && session.movementTracked) return session.isMovingByPosition()
         val velocity = player.velocity
         return abs(velocity.x) > 0.05 || abs(velocity.z) > 0.05
     }

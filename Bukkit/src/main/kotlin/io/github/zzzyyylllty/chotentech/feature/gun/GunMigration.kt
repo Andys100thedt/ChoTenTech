@@ -51,6 +51,7 @@ object GunMigration {
         var discarded = 0        // 丢弃（未注册为 ammo）的子弹数
         var written = 0          // 实际写回的物品数
         var failed = 0           // 写回失败的物品数
+        var skipped = 0          // 不是单个新系统弹匣 / 已有新数据而跳过的物品数
         val details = mutableListOf<String>()
 
         for (player in players) {
@@ -59,10 +60,25 @@ object GunMigration {
                 val ids = readLegacyCmag(target.item) ?: continue
                 scanned++
 
-                // 逐个校验：GunRegistry.ammo(id) 不存在 = 这发子弹在新系统里没有对应弹种，丢弃
+                // 只迁「确实是一只新系统弹匣」的物品，且必须是单个：
+                // - 不是弹匣（旧储物袋 / 普通物品带了 cmag 键）→ 迁完也没有弹匣语义，跳过；
+                // - amount != 1 → 整堆共享同一份 ammo 列表，写进去就是复制；
+                // - 已经有 sertraline_data.mag.ammo（新版数据）→ 覆盖它等于把新压进去的子弹换成旧表。
+                val mag = GunRegistry.magOf(target.item)
+                if (mag == null || target.item.amount != 1) {
+                    skipped++
+                    continue
+                }
+                if (hasNewMagAmmo(target.item)) {
+                    skipped++
+                    continue
+                }
+
+                // 逐个校验：未注册的弹种丢弃；口径与这只弹匣不符的也丢弃（否则换弹会永久拒绝这只弹匣）
                 val kept = ArrayList<String>(ids.size)
                 for (id in ids) {
-                    if (GunRegistry.ammo(id) != null) {
+                    val ammo = GunRegistry.ammo(id)
+                    if (ammo != null && ammo.caliber.equals(mag.caliber, ignoreCase = true)) {
                         kept += id
                     } else {
                         discarded++
@@ -76,7 +92,16 @@ object GunMigration {
                 // ★ 顺序转换：旧体系「头部 = 下一发」，新体系「末位 = 下一发」，所以整表反转。
                 //   依据见 [readLegacyCmag] 的注释（旧 getFirstArrow / consumeFirstArrow 从头部取，
                 //   新的 MagazineCore.pop 从 lastIndex 取）。
-                val migrated = kept.asReversed()
+                val reversed = kept.asReversed()
+                // 超出弹匣容量的部分不能悄悄塞进 NBT：MagazineCore 只按 capacity 显示与消耗，
+                // 多出来的子弹会成为「看得见吃不着」的数据。截断并计入丢弃。
+                val capacity = mag.capacity.coerceAtLeast(0)
+                val migrated = if (capacity > 0 && reversed.size > capacity) {
+                    discarded += reversed.size - capacity
+                    reversed.subList(reversed.size - capacity, reversed.size).toList()
+                } else {
+                    reversed
+                }
                 migratable += migrated.size
 
                 if (!apply) continue
@@ -106,7 +131,8 @@ object GunMigration {
                 appendLine(
                     "  扫描到 <#F2F5FA>$scanned<#A9B4C3> 个旧弹匣 / " +
                         "可迁移 <#F2F5FA>$migratable<#A9B4C3> 发 / " +
-                        "丢弃 <#F2F5FA>$discarded<#A9B4C3> 发（详情前 5 条）"
+                        "丢弃 <#F2F5FA>$discarded<#A9B4C3> 发 / " +
+                        "跳过 <#F2F5FA>$skipped<#A9B4C3> 个物品（非单个新系统弹匣或已有新数据）"
                 )
                 if (details.isEmpty()) {
                     appendLine("  <#6E7A8C>没有丢弃项，全部 ID 都能在 GunRegistry.ammo 里找到")
@@ -245,6 +271,16 @@ object GunMigration {
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /** 物品上是否已经写过新版 `sertraline_data.mag.ammo`（写过就不再迁移，避免覆盖新数据）。 */
+    private fun hasNewMagAmmo(item: ItemStack): Boolean {
+        return try {
+            val root = item.getItemTag().getDeep("sertraline_data.mag") as? ItemTag ?: return false
+            root["ammo"] != null
+        } catch (_: Exception) {
+            false
         }
     }
 

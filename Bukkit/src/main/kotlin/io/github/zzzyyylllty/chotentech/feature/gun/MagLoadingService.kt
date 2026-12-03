@@ -381,6 +381,14 @@ object MagLoadingService {
             return
         }
         if (GunInventoryUtil.countAmmo(player, ammoId) <= 0) {
+            // 「压满」的链式循环以前锁定第一种子弹：它一用完就报「子弹已用完」并停下，
+            // 哪怕背包里还有同口径的另一种子弹（FMJ 打完但 AP 还有）。
+            // 这里在每一步都重新问一次「现在还有哪种匹配的子弹」，换弹种继续压。
+            val next = GunRegistry.magOf(target)?.let { GunInventoryUtil.firstMatchingAmmo(player, it) }
+            if (next != null && next != ammoId) {
+                stepBulkInsert(player, next, capacity, token, onStopped, fromMenu)
+                return
+            }
             GunText.prompt(player, "<#E08A98>子弹已用完")
             stop()
             return

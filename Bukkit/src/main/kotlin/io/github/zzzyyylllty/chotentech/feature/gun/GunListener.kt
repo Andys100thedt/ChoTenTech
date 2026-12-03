@@ -181,6 +181,9 @@ object GunListener {
         attackEvents++
         // 已经由枪械系统结算过的伤害（子弹 / 枪托近战）放行
         if (event.entity.hasMetadata(GunDamage.HIT_METADATA)) return
+        // 只接管「玩家自己挥击」这一种。别的插件用 target.damage(x, player) 结算技能伤害时
+        // 同样是「玩家造成、玩家手持枪」，以前会被当成左键点生物：伤害被取消、还平白打出一枪。
+        if (event.cause != org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK) return
         val player = event.damager as? Player ?: return
         val held = player.inventory.itemInMainHand
         if (GunRegistry.gunOf(held) == null) return
@@ -278,11 +281,13 @@ object GunListener {
                 "sneaking=${player.isSneaking}",
         )
         if (gun == null) return
-        event.isCancelled = true
-        // 只有**被丢的就是主手那把枪**才换弹。
-        // 背包界面里对别的枪按 Q（或拖出窗口）同样会走到这里：以前不分青红皂白给主手枪起换弹读条。
-        val droppedInstance = GunInstance.read(dropped ?: return)?.instanceId.orEmpty()
+        // 只有**被丢的就是主手那把枪**才取消（Q = 换弹）并起读条。
+        // 背包界面里丢别的枪（交给队友、扔进箱子）必须放行：以前无条件取消，
+        // 而 CraftBukkit 在取消「从容器里拖出/按 Q」时会退化成 `inventory.addItem`，
+        // 放不下就直接丢掉 —— 背包满时把枪从箱子里拖出窗口 = 枪凭空消失。
+        val droppedInstance = GunInstance.read(dropped)?.instanceId.orEmpty()
         if (!isMainHandGun(player, gun, droppedInstance)) return
+        event.isCancelled = true
         val sneaking = player.isSneaking
         submit(delay = 1, async = false) {
             if (!player.isOnline) return@submit
@@ -342,7 +347,10 @@ object GunListener {
     fun onDropItemMonitor(event: PlayerDropItemEvent) {
         if (event.isCancelled) return
         val dropped = droppedStack(event) ?: return
-        if (GunRegistry.gunOf(dropped) == null) return
+        val gun = GunRegistry.gunOf(dropped) ?: return
+        // 与 [onDropItem] 同一判据：只保护主手那把枪（Q 键换弹），其它枪照常允许丢弃。
+        val instance = GunInstance.read(dropped)?.instanceId.orEmpty()
+        if (!isMainHandGun(event.player, gun, instance)) return
         event.isCancelled = true
         devLog("[Gun] drop 取消被别的插件改回，已在 MONITOR 重新取消 player=${event.player.name}")
     }
@@ -452,13 +460,12 @@ object GunListener {
     // ==================== 切枪 ====================
 
     /**
-     * 切栏**判定**（HIGH）：只决定要不要取消，不产生任何副作用。
+     * 切栏**判定**（HIGH）：不取消切栏，只在出枪体力不够时提示。
      *
-     * 出枪要扣手部体力：体力不够就**取消这次切栏**，而不是先切过去再反复提示「无法出枪」。
-     *
-     * 取消后不需要我们自己把客户端拨回原槽：Paper 在 `PlayerItemHeldEvent` 被取消时会立刻回发
-     * `SetHeldSlot`（服务端当前槽）。以前这里还有一个「下一 tick 再 setHeldItemSlot」的兜底，
-     * 但那一 tick 里玩家可能已经正常切到了第三个槽，延迟回拨会把槽位抢回去，已删除。
+     * 以前这里会 `isCancelled = true`，代价是：体力低于出枪消耗时，滚轮/数字键切到枪所在格
+     * 会被弹回，**连带着跨不过这个格子** —— 想切到后面的医疗包都切不过去。
+     * 真正的「体力不够不许开枪 / 开镜」由 tick 循环里的 [GunAim.ensureDrawStarted] 保证，
+     * 切栏本身不需要拦。
      */
     @SubscribeEvent(priority = EventPriority.HIGH)
     fun onItemHeld(event: PlayerItemHeldEvent) {
@@ -468,9 +475,8 @@ object GunListener {
         val player = event.player
         val nextGun = gunAt(player, event.newSlot) ?: return
         if (!GunAim.canDraw(player)) {
-            event.isCancelled = true
             GunAim.notifyDrawBlockedFor(player)
-            devLog("[Gun] 体力不足，取消切栏 player=${player.name} gun=${nextGun.id}")
+            devLog("[Gun] 体力不足，无法出枪 player=${player.name} gun=${nextGun.id}")
         }
     }
 

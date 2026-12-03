@@ -91,6 +91,20 @@ object GunTuning {
     @Volatile var maxShotsPerTick: Int = 4
         private set
 
+    /**
+     * 左键按住状态下「多久没收到新的挥臂包就松扳机」（毫秒，`combat.fire.auto-hold-timeout-ms`）。
+     *
+     * 原版客户端**不会**为「松手」发包（对着空气时既没有 ABORT_DESTROY_BLOCK，也没有松开信号），
+     * 所以 AUTO 的「按住」只能靠挥臂包续期 + 超时结束。超时值是个两难：
+     * - 太短：对着空气按住时，客户端每 ~10 tick 才发一次挥臂包，中间的间隙会被当成松手；
+     * - 太长：单点一下也会持续射击到超时（以前写死 1000ms，点一下能白打一秒）。
+     *
+     * 600ms 能接住 air 的挥臂间隔（500ms）并显著缩短单点的多打时间；自定义客户端
+     * （持续发挥臂包）可以调到 150~250ms，做到「一点一发」。
+     */
+    @Volatile var autoHoldTimeoutMs: Long = 600L
+        private set
+
     // ==================== 近战 ====================
 
     /** 损坏枪械近战的视线锥余弦阈值（`combat.melee.cone-dot`，`cos(35°) ≈ 0.82`）。 */
@@ -186,6 +200,7 @@ object GunTuning {
         recoilVelocityCap = r.dbl("combat.recoil.velocity-cap", 12.0, min = 0.0)
 
         maxShotsPerTick = r.dbl("combat.fire.max-shots-per-tick", 4.0, min = 1.0, max = 20.0).toInt()
+        autoHoldTimeoutMs = r.dbl("combat.fire.auto-hold-timeout-ms", 600.0, min = 50.0, max = 2000.0).toLong()
         meleeConeDot = r.dbl("combat.melee.cone-dot", 0.82, min = -1.0, max = 1.0)
 
         armorPierceMinRatio = r.dbl("combat.armor.pierce-min-ratio", 0.35, min = 0.0)
@@ -245,8 +260,8 @@ object GunTuning {
                 null
             } ?: return def
             return when (raw) {
-                "true", "yes", "on" -> true
-                "false", "no", "off" -> false
+                "true", "yes", "on", "1" -> true
+                "false", "no", "off", "0" -> false
                 else -> {
                     warningS("[Gun] gun-mechanism.yml `$path` 不是布尔值（$raw），使用默认值 $def")
                     def

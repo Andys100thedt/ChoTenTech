@@ -247,10 +247,18 @@ object GunInventoryUtil {
         }
     }
 
-    /** 掉在脚下；[withCooldown] 为 true 时打上拾取冷却标记。 */
+    /**
+     * 掉在脚下；[withCooldown] 为 true 且物品**确实是弹匣**时打上拾取冷却标记。
+     *
+     * 冷却标记写的是 `sertraline_data.mag.*`。以前不看物品种类，散装子弹被
+     * [giveBack] 溢出掉出时也会被打上这组 NBT —— 子弹从此带上「弹匣数据」，
+     * 再也叠不回普通子弹（背包里的子弹会永久碎片化）。子弹不是弹匣，也就不需要拾取冷却。
+     */
     fun dropAtFeet(player: Player, item: ItemStack, withCooldown: Boolean): Boolean {
         return try {
-            if (withCooldown) MagazineCore.markDropped(item, player.world.fullTime)
+            if (withCooldown && GunRegistry.magOf(item) != null) {
+                MagazineCore.markDropped(item, player.world.fullTime)
+            }
             player.world.dropItem(player.location.clone().add(0.0, 0.5, 0.0), item)
             true
         } catch (e: Exception) {

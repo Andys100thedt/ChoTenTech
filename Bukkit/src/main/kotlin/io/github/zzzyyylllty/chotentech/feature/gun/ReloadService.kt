@@ -43,7 +43,11 @@ object ReloadService {
      * 在背包里找匹配弹匣：快捷栏 0..8 优先，其次主背包 9..35。
      *
      * 护甲槽（36..39）与副手槽（40）**不在**扫描范围内，见 [GunInventorySlots.storageSlots]。
-     * 排序依次为：是否在快捷栏 → 子弹数降序 → `machineEfficiency` 降序 → 槽位靠前。
+     * 排序依次为：**有没有子弹** → 是否在快捷栏 → 子弹数降序 → `machineEfficiency` 降序 → 槽位靠前。
+     *
+     * 空弹匣不算候选：以前「快捷栏优先」排在子弹数前面，快捷栏里放着一只空弹匣时，
+     * 背包里有满弹匣也会被无视，Q 一下反而把手里那只满弹匣换成空匣（纯亏）。
+     * 贪心排序下「有没有子弹」必须先于「在不在快捷栏」，否则这条优先级只在同为空/满时才生效。
      *
      * 叠堆弹匣（amount != 1）不作为候选：换弹会把整堆当成一只删掉（吞物）。
      * 这里是扫描路径（菜单开着时每 10 tick 跑一遍），身份只读、绝不写盘。
@@ -62,7 +66,7 @@ object ReloadService {
                 instanceId = MagazineCore.instanceIdOrNull(item).orEmpty(),
                 ammoSnapshot = ammoSnapshot,
             )
-        }.toList()
+        }.filter { it.ammoCount > 0 }.toList()
         return candidates.sortedWith(
             compareByDescending<MagCandidate> { it.slot < 9 }
                 .thenByDescending { it.ammoCount }
@@ -80,12 +84,19 @@ object ReloadService {
     fun reloadBlockReason(player: Player, gun: GunData): String {
         val calibers = HashSet<String>()
         var stackedMatching = false
+        var emptyMatching = false
         for ((_, item) in GunInventoryUtil.storageStacks(player)) {
             val mag = GunRegistry.magOf(item) ?: continue
             calibers += mag.caliber
-            if (item.amount != 1 && mag.caliber.equals(gun.caliber, ignoreCase = true)) stackedMatching = true
+            if (!mag.caliber.equals(gun.caliber, ignoreCase = true)) continue
+            if (item.amount != 1) stackedMatching = true
+            // 与 [findReloadCandidate] 一致：空弹匣不算候选
+            else if (MagazineCore.readAmmo(item).isEmpty()) emptyMatching = true
         }
         if (stackedMatching) return GunInventoryUtil.STACKED_MAG_MESSAGE
+        if (emptyMatching) {
+            return "<#E08A98>背包里的 ${gun.caliber} 弹匣都是空的 <#A9B4C3>| <#EFDF8F>先压弹再换"
+        }
         if (calibers.isEmpty()) {
             return "<#E08A98>背包里没有弹匣 <#A9B4C3>| <#EFDF8F>需要 ${gun.caliber} 口径"
         }
@@ -270,23 +281,41 @@ object ReloadService {
         // 旧弹匣的剩余子弹要先读出来，否则造回物品后就是空匣
         val oldMagId = state.mag
         val oldMag = GunRegistry.mag(oldMagId)
+        // 旧弹匣的配置从 gun-mechanism / 物品 YAML 里被删掉时，不能把枪锁死：
+        // 以前这里直接取消换弹，而卸匣同样造不出弹匣物品 —— 这把枪从此既换不了弹也卸不下匣。
+        // 现在的降级路径：旧弹匣按「散装子弹」归还（先全部构建成功再提交），枪照常换上新弹匣。
+        val oldMagMissing = oldMagId.isNotEmpty() && oldMag == null
         val oldCapacity = oldMag?.capacity?.coerceAtLeast(0) ?: 0
         val oldAmmo = state.magAmmo.toList()
-        if (oldMagId.isNotEmpty() && oldMag == null) {
-            GunText.prompt(player, "<#E08A98>旧弹匣配置失效，换弹已取消")
-            return
+        val looseRoundItems: List<ItemStack> = if (oldMagMissing) {
+            val built = oldAmmo.map { GunInventoryUtil.buildAmmoItem(player, it) }
+            if (built.any { it == null }) {
+                GunText.prompt(player, "<#E08A98>旧弹匣已失效且其中的子弹无法构建，换弹已取消")
+                return
+            }
+            built.filterNotNull()
+        } else {
+            emptyList()
         }
-        val oldOverflow = if (oldAmmo.size > oldCapacity) oldAmmo.take(oldAmmo.size - oldCapacity) else emptyList()
+        val oldOverflow = if (!oldMagMissing && oldAmmo.size > oldCapacity) {
+            oldAmmo.take(oldAmmo.size - oldCapacity)
+        } else {
+            emptyList()
+        }
         val oldOverflowItems = oldOverflow.map { GunInventoryUtil.buildAmmoItem(player, it) }
         if (oldOverflowItems.any { it == null }) {
             GunText.prompt(player, "<#E08A98>旧弹匣超容量弹药无法构建，换弹已取消")
             return
         }
-        val oldAmmoForMag = oldAmmo.takeLast(oldCapacity)
+        val oldAmmoForMag = if (oldMagMissing) emptyList() else oldAmmo.takeLast(oldCapacity)
 
         // 事务第一步：旧弹匣及其 ammo NBT 必须先完整构建成功，失败则枪和背包都不动。
-        val oldItem = if (oldMagId.isNotEmpty()) GunInventoryUtil.buildMagItem(player, oldMagId, oldAmmoForMag) else null
-        if (oldMagId.isNotEmpty() && oldItem == null) {
+        val oldItem = if (oldMagId.isNotEmpty() && !oldMagMissing) {
+            GunInventoryUtil.buildMagItem(player, oldMagId, oldAmmoForMag)
+        } else {
+            null
+        }
+        if (oldMagId.isNotEmpty() && !oldMagMissing && oldItem == null) {
             GunText.prompt(player, "<#E08A98>旧弹匣构建失败，换弹已取消")
             return
         }
@@ -338,7 +367,7 @@ object ReloadService {
                 GunText.prompt(player, "<#DFBD7C>背包已满，旧弹匣掉在了脚下")
             }
         }
-        for (item in oldOverflowItems.filterNotNull() + overflowItems.filterNotNull()) {
+        for (item in oldOverflowItems.filterNotNull() + overflowItems.filterNotNull() + looseRoundItems) {
             if (GunInventoryUtil.giveBack(player, item) == HandBack.FAILED) {
                 // 不回滚已经提交的枪械状态；再次尝试掉落，避免溢出弹药静默丢失。
                 val recovered = try {
@@ -354,6 +383,12 @@ object ReloadService {
             }
         }
 
+        if (oldMagMissing) {
+            GunText.prompt(
+                player,
+                "<#DFBD7C>旧弹匣的配置已失效，匣内 <#EFDF8F>${looseRoundItems.size}</#EFDF8F> 发子弹按散装归还",
+            )
+        }
         if (emptyMag) {
             GunText.prompt(player, "<#DFBD7C>换弹完成，但这是一个空弹匣")
         } else {
@@ -395,9 +430,22 @@ object ReloadService {
 
         val magId = state.mag
         val ammo = state.magAmmo.toList()
+        // 弹匣配置被删掉时弹匣物品造不出来：退化成「把匣里的子弹按散装归还」并清空弹匣，
+        // 否则这把枪会永远卡着这个坏弹匣（换弹同样会被挡住）。
+        val magMissing = GunRegistry.mag(magId) == null
+        val looseRounds = if (magMissing) {
+            val built = ammo.map { GunInventoryUtil.buildAmmoItem(player, it) }
+            if (built.any { it == null }) {
+                GunText.prompt(player, "<#E08A98>弹匣已失效且其中的子弹无法构建，卸匣已取消")
+                return
+            }
+            built.filterNotNull()
+        } else {
+            emptyList()
+        }
         // 先造出带完整 ammo NBT 的旧弹匣，构建失败绝不清空枪上的弹匣。
-        val item = GunInventoryUtil.buildMagItem(player, magId, ammo)
-        if (item == null) {
+        val item = if (magMissing) null else GunInventoryUtil.buildMagItem(player, magId, ammo)
+        if (!magMissing && item == null) {
             GunText.prompt(player, "<#E08A98>弹匣物品构建失败，卸匣已取消")
             return
         }
@@ -415,7 +463,27 @@ object ReloadService {
             return
         }
 
-        when (GunInventoryUtil.giveBack(player, item)) {
+        if (magMissing) {
+            for (round in looseRounds) {
+                if (GunInventoryUtil.giveBack(player, round) == HandBack.FAILED) {
+                    val recovered = try {
+                        player.world.dropItemNaturally(player.location, round)
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!recovered) devLog { "[Gun] 卸匣（配置失效）散装子弹交付失败 mag=$magId" }
+                }
+            }
+            GunText.prompt(
+                player,
+                "<#DFBD7C>弹匣 <#EFDF8F>$magId</#EFDF8F><#DFBD7C> 的配置已失效，" +
+                    "匣内 <#EFDF8F>${looseRounds.size}</#EFDF8F> 发子弹已按散装归还",
+            )
+            GunHud.update(player)
+            return
+        }
+        when (GunInventoryUtil.giveBack(player, item!!)) {
             HandBack.BAGGED -> GunText.prompt(player, "<#8FD4A6>已卸下弹匣 <#EFDF8F>$magId")
             // 溢出部分已经掉在脚下：弹匣有归宿，只是没全进背包。
             HandBack.OVERFLOWED -> GunText.prompt(player, "<#DFBD7C>背包已满，弹匣 <#EFDF8F>$magId</#EFDF8F><#DFBD7C> 掉在了脚下")

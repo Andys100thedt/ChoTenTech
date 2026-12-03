@@ -29,9 +29,25 @@ object GunSystem {
         GunRegistry.reload()
         // 运行时状态跨代存活会把旧 GunData / 旧容量 / 旧读条带进新配置：
         // 清状态（含读条动作、对话框登记、热量镜像）并关掉所有还开着的枪械界面。
-        GunStateManager.clearAll()
-        GunMenuListener.shutdown()
-        // 限流窗口也属于运行时状态，重载时一并清掉
-        GunPacketInput.forgetAll()
+        //
+        // 这一步**必须回主线程**：`/ctt reload`（`reloadCustomConfig(async = true)`）与
+        // Sertraline 的重载回调都可能跑在异步线程，而 clearAll / shutdown 会
+        // `setItemInMainHand`、改写属性、`closeInventory`（后者在异步线程直接抛
+        // IllegalStateException，被 shutdown 吞掉 → 菜单留着、刷新会话却没了）。
+        onMain {
+            GunStateManager.clearAll()
+            GunMenuListener.shutdown()
+            // 限流窗口也属于运行时状态，重载时一并清掉
+            GunPacketInput.forgetAll()
+        }
+    }
+
+    /** 在主线程执行；已经在主线程就直接跑（[org.bukkit.Bukkit.isPrimaryThread]）。 */
+    private inline fun onMain(crossinline block: () -> Unit) {
+        if (org.bukkit.Bukkit.isPrimaryThread()) {
+            block()
+        } else {
+            taboolib.common.platform.function.submit(async = false) { block() }
+        }
     }
 }

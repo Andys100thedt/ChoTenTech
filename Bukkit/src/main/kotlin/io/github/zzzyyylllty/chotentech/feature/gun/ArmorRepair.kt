@@ -57,8 +57,11 @@ object ArmorRepair {
             sender.sendComponent("<#E08A98>主手不是已登记的护甲")
             return
         }
-        if (ArmorManager.durability(held, data) > 0.0) {
-            sender.sendComponent("<#DFBD7C>只有耐久为 0 的护甲才能维修")
+        // 不再要求「耐久必须为 0」：那样玩家要先把护甲彻底打碎才能修，
+        // 而 0~上限之间反而无法续命，等于逼人把装备用废。
+        val currentDurability = ArmorManager.durability(held, data)
+        if (currentDurability + 1e-6 >= data.durability) {
+            sender.sendComponent("<#DFBD7C>护甲耐久已满，无需维修")
             return
         }
         val repairName = ArmorManager.material(data.material).repairMaterial
@@ -70,11 +73,13 @@ object ArmorRepair {
             sender.sendComponent("<#E08A98>无效的维修材料：$repairName")
             return
         }
-        if (!player.inventory.containsAtLeast(ItemStack(repairType), 2)) {
-            sender.sendComponent("<#E08A98>缺少维修材料：<#EFDF8F>$repairName ×2")
+        // 按**材质**计数，不按「白板 ItemStack」匹配：改名 / 带 lore / 自定义模型数据的
+        // 铁锭在 containsAtLeast(ItemStack(IRON_INGOT)) 里是匹配不上的。
+        if (countMaterial(player, repairType) < REPAIR_COST) {
+            sender.sendComponent("<#E08A98>缺少维修材料：<#EFDF8F>$repairName ×$REPAIR_COST")
             return
         }
-        player.inventory.removeItem(ItemStack(repairType, 2))
+        consumeMaterial(player, repairType, REPAIR_COST)
         if (!ArmorManager.repair(held)) {
             player.inventory.addItem(ItemStack(repairType, 2))
             sender.sendComponent("<#E08A98>维修失败，材料已返还")
@@ -85,5 +90,38 @@ object ArmorRepair {
             "<#8FD4A6>护甲已修至 50%：<#EFDF8F>${GunDebugCommand.num(ArmorManager.durability(held, data))}" +
                 "<#A9B4C3>/${GunDebugCommand.num(data.durability)}，消耗 $repairName ×2"
         )
+    }
+
+    /** 维修消耗的材料数量。 */
+    private const val REPAIR_COST = 2
+
+    /** 背包里某材质的数量（忽略名称 / lore / 自定义模型等 meta）。 */
+    private fun countMaterial(player: Player, type: Material): Int {
+        val contents = try {
+            player.inventory.contents
+        } catch (_: Exception) {
+            return 0
+        } ?: return 0
+        var total = 0
+        for (item in contents) {
+            if (item != null && item.type == type) total += item.amount
+        }
+        return total
+    }
+
+    /** 从背包里扣除 [amount] 个 [type]（从后往前扣，尽量不动快捷栏）。 */
+    private fun consumeMaterial(player: Player, type: Material, amount: Int) {
+        var need = amount
+        val inventory = player.inventory
+        val size = inventory.size
+        for (slot in size - 1 downTo 0) {
+            if (need <= 0) break
+            val item = inventory.getItem(slot) ?: continue
+            if (item.type != type) continue
+            val take = minOf(need, item.amount)
+            item.amount -= take
+            need -= take
+            inventory.setItem(slot, if (item.amount <= 0) null else item)
+        }
     }
 }

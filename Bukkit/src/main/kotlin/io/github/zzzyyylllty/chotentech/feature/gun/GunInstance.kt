@@ -147,18 +147,19 @@ object GunInstance {
                 tag.putDeep("$ROOT.instanceId", UUID.randomUUID().toString())
                 changed = true
             }
-            // 兼容旧数据：旧版本可能只保存 chamber=1，没有 chamberAmmoId。
-            // 如果弹匣列表里有弹，迁移末位弹药到膛内并从弹匣移除；只有确实没有
-            // 可迁移弹药时才清理损坏状态，避免无条件吞掉一发有效弹药。
+            // 兼容旧数据：旧版本可能只保存 chamber=1，没有 chamberAmmoId —— 那时膛内那发是
+            // **额外**的一发（弹匣容量 +1），弹种只能从弹匣末位「看出」来。
+            // 所以这里只把弹匣末位的弹种抄进 chamberAmmoId，**不能**把它从 magAmmo 里删掉：
+            // 删掉就等于每把旧枪在第一次读取时白吞一发子弹。
             val chamberAmmo = compound?.get("chamberAmmoId")?.asString()?.trim().orEmpty()
             if (compound != null && compound.int("chamber", 0) > 0 && chamberAmmo.isEmpty()) {
-                val legacyMagAmmo = compound.strList("magAmmo").toMutableList()
-                val migrated = legacyMagAmmo.removeLastOrNull()
+                val legacyMagAmmo = compound.strList("magAmmo")
+                val migrated = legacyMagAmmo.lastOrNull()
                 if (!migrated.isNullOrBlank()) {
                     tag.putDeep("$ROOT.chamber", 1)
                     tag.putDeep("$ROOT.chamberAmmoId", migrated)
-                    tag.putDeep("$ROOT.magAmmo", legacyMagAmmo)
                 } else {
+                    // 弹匣也是空的：膛内那发的弹种无从得知，只能清掉，避免拿着一个「有弹但打不出」的膛。
                     tag.putDeep("$ROOT.chamber", 0)
                     tag.putDeep("$ROOT.chamberAmmoId", "")
                 }

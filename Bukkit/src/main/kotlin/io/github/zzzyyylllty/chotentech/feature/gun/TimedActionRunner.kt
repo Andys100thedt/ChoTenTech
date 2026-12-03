@@ -146,9 +146,24 @@ object TimedActionRunner {
         return true
     }
 
-    /** 打断并**不结算**玩家当前动作（不在读条时是空操作），同时停掉批量链。 */
+    /**
+     * 打断并**不结算**玩家当前动作（不在读条时是空操作），同时停掉批量链。
+     *
+     * 静默取消也必须回调 `onAbort`：弹匣对话框靠它刷新剩余数量，批量压弹链靠它收尾
+     * （否则「换弹 / 压弹被切栏打断」之后对话框会一直显示旧数字，链也不再继续）。
+     * 与中断路径不同，这里不向玩家发「被打断」提示 —— 多数调用方（起新动作、关菜单、下线）
+     * 自己会给出原因，或者根本不该有提示。
+     */
     fun cancel(player: Player) {
-        actions.remove(player.uniqueId)?.task?.cancel()
+        val action = actions.remove(player.uniqueId)
+        action?.task?.cancel()
+        action?.onAbort?.let { callback ->
+            try {
+                callback.invoke()
+            } catch (e: Exception) {
+                devLog { "[Gun] 读条取消回调异常（${action.type.label}）: ${e.message}" }
+            }
+        }
         // 新动作会打断旧动作，旧批量链也不能在读条结束后继续结算。
         MagLoadingService.cancelBulk(player)
     }

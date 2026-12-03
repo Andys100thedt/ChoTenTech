@@ -210,6 +210,8 @@ object GunStateManager {
         GunDialogSessions.forget(player)
         GunShoot.resetTrigger(player)
         ThermalManager.clear(player)
+        // 状态清空后主手就不算「持枪」了，网络线程的过滤表要同步（否则切栏后下一 tick 前还能收包）
+        GunPacketInput.setArmed(player.uniqueId, false)
         releasePlayer(player)
         PlayerGunSessions.remove(player)
     }
@@ -371,6 +373,8 @@ object GunStateManager {
             return
         }
         val activeSession = session ?: return
+        // 位移采样（散布的「移动中」判定）：每个持枪 tick 采一次
+        activeSession.trackMovement(player)
 
         // 1) 后坐回中并施加到视角
         GunRecoil.tick(player, state)
@@ -425,6 +429,28 @@ object GunStateManager {
         // tickFire 属于 GunShoot，内部仍会自己读一次 fireMode（见回报中的建议）。
         val shotMsBefore = state.lastShotMs
         if (frame != null) GunShoot.tickFire(player, held, frame.gun) else GunShoot.resetTrigger(player)
+
+        // 过热惩罚对账：惩罚存在物品 NBT 上，而开火提交写回的是本 tick 开头读到的旧副本，
+        // 可能把刚写进去的 penalty 盖掉。这里在 tick 末尾读一次（只在惩罚生效期间读 NBT），
+        // 不一致就补写并直接写回主手。
+        if (frame != null) {
+            val live = state.heatLocked || state.forcedStopUntil > System.currentTimeMillis()
+            if (live || activeSession.penaltyWasLive) {
+                val stored = GunHeatTracker.readPenalty(frame.item)
+                val target = state.forcedStopUntil to state.heatLocked
+                if (stored != target) {
+                    GunHeatTracker.writePenalty(frame.item, state)
+                    try {
+                        player.inventory.setItemInMainHand(frame.item)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            activeSession.penaltyWasLive = live
+        }
+
+        // 网络线程用的「主手是枪」快照：没有它，每个挥臂包都要在 netty 线程查一次玩家
+        GunPacketInput.setArmed(player.uniqueId, frame != null)
 
         // 7) HUD：放在开火之后（与旧版一致），本 tick 开过火就重读 NBT，否则用本 tick 的快照
         if (updateHud) {

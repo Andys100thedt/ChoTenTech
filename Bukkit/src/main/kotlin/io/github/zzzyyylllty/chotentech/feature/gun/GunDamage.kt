@@ -5,6 +5,7 @@ import io.github.zzzyyylllty.chotentech.damage.DamageManager
 import io.github.zzzyyylllty.chotentech.damage.DamageType
 import org.bukkit.Bukkit
 import org.bukkit.Location
+import org.bukkit.NamespacedKey
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.event.entity.EntityDamageByEntityEvent
@@ -33,8 +34,40 @@ object GunDamage {
 
     /** 命中时给受害者打的标记：AttackListener 看到它就跳过自己那套结算。 */
     const val HIT_METADATA = "chotentech_gun_hit"
+
     /** 仅用于标识损坏枪械的固定枪托伤害，供通用监听器跳过属性改写。 */
     const val MELEE_METADATA = "chotentech_gun_broken_melee"
+
+    /**
+     * 替代模式下要临时清零的原版护甲属性（属性 → 我们挂的修饰符 key）。
+     *
+     * 用 `by lazy`：`NamespacedKey` 的构造需要 Bukkit 注册表，纯逻辑单测（不启动服务端）
+     * 会因为在这里初始化而整体 `ExceptionInInitializerError`。
+     *
+     * 属性常量也按名字反射查：1.21.3 起 `GENERIC_ARMOR` 改名 `ARMOR`，直接引用新名字
+     * 在旧服务端上会 `NoSuchFieldError`（枚举常量缺失），而那会直接打断命中结算。
+     */
+    private val vanillaArmorAttributes: List<Pair<org.bukkit.attribute.Attribute, NamespacedKey>> by lazy {
+        buildList {
+            resolveAttribute("ARMOR", "GENERIC_ARMOR")?.let {
+                add(it to NamespacedKey("chotentech", "gun_armor_suppress"))
+            }
+            resolveAttribute("ARMOR_TOUGHNESS", "GENERIC_ARMOR_TOUGHNESS")?.let {
+                add(it to NamespacedKey("chotentech", "gun_toughness_suppress"))
+            }
+        }
+    }
+
+    private fun resolveAttribute(name: String, legacy: String): org.bukkit.attribute.Attribute? {
+        for (candidate in listOf(name, legacy)) {
+            try {
+                return org.bukkit.attribute.Attribute.valueOf(candidate)
+            } catch (_: Throwable) {
+                // 这个版本没有该常量，试下一个
+            }
+        }
+        return null
+    }
 
     // ==================== 诊断计数 ====================
 
@@ -143,6 +176,80 @@ object GunDamage {
         iframeStamps.clear()
     }
 
+    /**
+     * 枪械命中不附加原版的「从射手方向推开」击退。
+     *
+     * `target.damage(amount, player)` 走的是原版玩家攻击路径，原版会额外给目标一次
+     * 0.4 的击退；我们自己的 `damage.knockback`（默认 0.08）再叠上去，全自动射击一会儿
+     * 就能把目标推着走。命中期间受害者身上挂着 [HIT_METADATA]，据此把原版那一下取消掉。
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    fun onGunKnockback(event: org.bukkit.event.entity.EntityKnockbackByEntityEvent) {
+        // 枪托近战（MELEE_METADATA）只借用 HIT_METADATA 让 AttackListener 跳过二次结算，
+        // 它自己**不**补击退 —— 那是子弹路径（GunBallistics.applyHit）才有的补偿。
+        // 所以近战必须放行原版击退，否则拿坏枪敲人连推动都没有。
+        if (event.entity.hasMetadata(MELEE_METADATA)) return
+        if (event.entity.hasMetadata(HIT_METADATA)) event.isCancelled = true
+    }
+
+    /**
+     * 枪械命中不触发荆棘反伤。
+     *
+     * 同上：以玩家为伤害源调用 `damage()` 时，目标身上的荆棘会在 hurt() 内部同步反伤射手
+     * —— 隔着 100 格的狙击手也会被扎。反伤事件的 damager 就是刚被子弹打中的目标
+     * （此刻仍带着 [HIT_METADATA]），据此取消。
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    fun onThorns(event: EntityDamageByEntityEvent) {
+        if (event.cause != EntityDamageEvent.DamageCause.THORNS) return
+        val source = event.damager
+        // 枪托近战是正儿八经的近战，荆棘应当照常反伤（与子弹不同）
+        if (source.hasMetadata(MELEE_METADATA)) return
+        if (source.hasMetadata(HIT_METADATA)) event.isCancelled = true
+    }
+
+    // ==================== 原版护甲抑制 ====================
+
+    /**
+     * 临时取消目标的原版护甲 / 护甲韧性，返回挂上去的修饰符（供 [restoreVanillaArmor] 摘下）。
+     *
+     * 自定义护甲示例用的基材本身就是 `IRON_HELMET` / `DIAMOND_CHESTPLATE`，带着原版护甲值；
+     * 走完 [ArmorManager.mitigate] 再调用 `damage()` 时，原版会按护甲值再减一次伤害。
+     * 另外自定义耐久归零（破损）后原版护甲值仍然存在，「破碎后不再提供防护」也就不成立。
+     */
+    private fun suppressVanillaArmor(target: LivingEntity): List<Pair<org.bukkit.attribute.Attribute, org.bukkit.attribute.AttributeModifier>> {
+        val applied = ArrayList<Pair<org.bukkit.attribute.Attribute, org.bukkit.attribute.AttributeModifier>>(2)
+        for ((attribute, key) in vanillaArmorAttributes) {
+            try {
+                val instance = target.getAttribute(attribute) ?: continue
+                // 已经挂过（嵌套伤害 / 同 tick 霰弹）就不要重复叠加
+                if (instance.modifiers.any { it.key == key }) continue
+                val modifier = org.bukkit.attribute.AttributeModifier(
+                    key,
+                    -instance.value,
+                    org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER,
+                )
+                instance.addModifier(modifier)
+                applied += attribute to modifier
+            } catch (_: Throwable) {
+                // 属性不存在（旧服务端 / 实体类型不支持）时忽略
+            }
+        }
+        return applied
+    }
+
+    private fun restoreVanillaArmor(
+        target: LivingEntity,
+        applied: List<Pair<org.bukkit.attribute.Attribute, org.bukkit.attribute.AttributeModifier>>,
+    ) {
+        for ((attribute, modifier) in applied) {
+            try {
+                target.getAttribute(attribute)?.removeModifier(modifier)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     /** 在 Bukkit damage() 同步派发完成后，只更新当前目标对应的最内层上下文。 */
     @SubscribeEvent(priority = EventPriority.MONITOR)
     fun observeDamage(event: EntityDamageEvent) {
@@ -176,13 +283,16 @@ object GunDamage {
 
     /**
      * 命中结算（由 [GunBallistics] 在主线程调用）。
+     *
+     * @return `true` = 这一发被目标的护甲**挡住**了（未击穿），弹道应就此停在目标身上；
+     *   `false` = 正常命中 / 被跳过（可穿透 / 完全作废都由调用方的穿透次数决定）。
      */
     fun applyHit(
         bullet: Bullet,
         target: LivingEntity,
         hitPoint: Location,
         hitDistance: Double = bullet.traveled,
-    ) {
+    ): Boolean {
         // 目标不可伤害时整体作废：原版对创造模式玩家 / `invulnerable` 实体根本不会派发
         // `EntityDamageEvent`，`observeDamage` 收不到取消信号，于是后面的护甲损耗、
         // 击退、命中音效都会错误发生。
@@ -193,7 +303,7 @@ object GunDamage {
         // 放在最前面：不可伤害的目标连护甲 NBT 都不必解析。
         if (target.isInvulnerable || (target is Player && target.gameMode.isInvulnerable)) {
             devLog { "[Gun] 命中目标不可伤害，跳过结算 target=${target.type}" }
-            return
+            return false
         }
 
         val tick = GunBallistics.currentTick
@@ -215,10 +325,24 @@ object GunDamage {
         val part = ArmorManager.hitPart(target, hitPoint)
         // 直接复用 mitigate 内部筛出的护甲件，减伤与耐久扣减保证是同一套护甲。
         val covered = mitigation.pieces
+        // 护甲挡住了这一发（有护甲覆盖命中部位且未击穿）：弹道在目标身上终止。
+        // 以前无论击穿与否都只扣一次穿透、继续以 100% 伤害飞向身后的人 ——
+        // 82 穿甲的子弹打在 72 级防弹衣上只漏过约 20%，身后的队友却要挨满伤害。
+        val stoppedByArmor = GunSettings.armor.replacesAttributeDefense && mitigation.covered && !mitigation.pierced
 
         if (GunSettings.armor.replacesAttributeDefense) {
             // 新链：距离/暴击 → 护甲减伤 → damage；不再走 defense 属性，避免二次减伤。
             damage = mitigation.damage
+            if (!mitigation.covered) {
+                // 命中部位没有**任何**已注册护甲覆盖（光头 / 无护腿 / 护甲全碎）：
+                // 这时没有「二次减伤」可言，通用属性防御（defense / all_damage_reduction / 特性）
+                // 必须照常生效，否则没穿护甲反而完全无视属性防御。
+                damage = try {
+                    DamageManager.calculateDamage(raw, DamageType.PHYSICAL, target)
+                } catch (_: Exception) {
+                    raw
+                }
+            }
         } else {
             // 兼容链：保留 P1 的通用物理减免；护甲只承受耐久损耗，不重复减伤。
             damage = try {
@@ -234,7 +358,7 @@ object GunDamage {
                 "[Gun] 命中结算被丢弃：伤害=$damage（原始=$raw，" +
                     "护甲减伤=${mitigation.damage}，替换防御=${GunSettings.armor.replacesAttributeDefense}）"
             }
-            return
+            return false
         }
 
         val plugin = try {
@@ -255,6 +379,10 @@ object GunDamage {
         settlements++
         val contexts = hitContexts.get()
         contexts.addLast(context)
+        // 替代模式：自定义护甲已经算过减伤，原版护甲值必须在这**一次**伤害里清零，
+        // 否则穿铁盔 / 钻石胸甲的示例护甲会被原版再减一次（而且破碎后原版护甲值还在，
+        // 「破碎后不再提供防护」就成了空话）。只在 damage() 调用期间挂、调用后摘掉。
+        val suppressedArmor = if (GunSettings.armor.replacesAttributeDefense) suppressVanillaArmor(target) else emptyList()
         val outcome = try {
             if (plugin != null) {
                 target.setMetadata(HIT_METADATA, FixedMetadataValue(plugin, true))
@@ -277,6 +405,7 @@ object GunDamage {
         } catch (_: Exception) {
             false
         } finally {
+            restoreVanillaArmor(target, suppressedArmor)
             if (contexts.isNotEmpty() && contexts.last() === context) {
                 contexts.removeLast()
             } else {
@@ -297,7 +426,7 @@ object GunDamage {
                 "[Gun] 命中结算被打断 target=${target.type} 伤害=$damage " +
                     "cancelled=${context.cancelled} swallowed=${context.swallowed}（事件被取消 / 被无敌帧吞掉 / damage() 抛异常）"
             }
-            return
+            return false
         }
         appliedCount++
         recordStamp(target, bullet, tick)
@@ -324,5 +453,6 @@ object GunDamage {
             hitPoint.world?.playSound(hitPoint, GunSettings.sounds.hit, 1.0f, 1.0f)
         } catch (_: Exception) {
         }
+        return stoppedByArmor
     }
 }

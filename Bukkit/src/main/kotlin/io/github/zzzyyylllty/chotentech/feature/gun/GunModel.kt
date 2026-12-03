@@ -7,6 +7,7 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import taboolib.module.nms.ItemTag
 import taboolib.module.nms.getItemTag
+import kotlin.math.abs
 
 /**
  * 枪械的**多状态模型**（参考 WeaponMechanics 的 weapon state 做法）。
@@ -246,8 +247,17 @@ object GunModel {
         return null
     }
 
-    /** 写模型：纯数字走 CustomModelData，其余走 item_model 组件（两条通道必须互斥）。 */
-    private fun writeModel(item: ItemStack, raw: String): Boolean {
+    /**
+     * 写模型：纯数字走 CustomModelData，其余走 item_model 组件（两条通道必须互斥）。
+     *
+     * 构建期（[io.github.zzzyyylllty.chotentech.feature.gun.item.modelAdapter]）也走这里，
+     * 保证「物品造出来时显示的模型」与运行期切状态用的是**同一套规则**：
+     * 以前构建期只认 `isOrAbove12005`，在 1.20.5~1.21.1（还没有 `item_model` 组件）上
+     * 一个模型都不写，物品要等被拿在手里才由运行期改成正确外观。
+     *
+     * @return 是否写成功
+     */
+    internal fun writeModel(item: ItemStack, raw: String): Boolean {
         val meta = item.itemMeta ?: return false
         val numeric = raw.toIntOrNull()
         if (numeric != null) {
@@ -261,15 +271,24 @@ object GunModel {
                 // 旧版本没有 item_model 组件，无需清理
             }
         } else {
-            val key = NamespacedKey.fromString(raw.lowercase()) ?: return false
-            try {
+            val key = NamespacedKey.fromString(raw.lowercase())
+            val applied = key != null && try {
                 meta.setItemModel(key)
+                true
             } catch (_: Throwable) {
-                // 旧版本没有 item_model 组件：保持原样
-                return false
+                // 1.21.2 之前没有 item_model 组件
+                false
             }
-            // 同理：item_model 生效时把 custom_model_data 清干净，避免切回 general 时残留
-            meta.setCustomModelData(null)
+            if (applied) {
+                // 同理：item_model 生效时把 custom_model_data 清干净，避免切回 general 时残留
+                meta.setCustomModelData(null)
+            } else {
+                // 低版本回退：路径 hash 成正整数写进 CustomModelData。
+                // 以前运行期这里直接 return false —— 于是低版本服务器上
+                // aiming / reload / jammed 等状态模型**永远不会切换**。
+                val hash = abs(raw.hashCode())
+                meta.setCustomModelData(if (hash <= 0) 1 else hash)
+            }
         }
         item.itemMeta = meta
         return true

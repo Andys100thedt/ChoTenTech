@@ -1,17 +1,12 @@
 ﻿package io.github.zzzyyylllty.chotentech.feature.gun.item
 
+import io.github.zzzyyylllty.chotentech.feature.gun.GunModel
 import io.github.zzzyyylllty.chotentech.util.devLog
-import io.github.zzzyyylllty.sertraline.compat.PlatformCompat
 import io.github.zzzyyylllty.sertraline.data.AbstractSItem
-import io.github.zzzyyylllty.sertraline.impl.setComponentNMS
-import io.github.zzzyyylllty.sertraline.util.VersionHelper
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
-import taboolib.module.nms.NMSItemTag.Companion.asBukkitCopy
-import taboolib.module.nms.NMSItemTag.Companion.asNMSCopy
 import taboolib.module.nms.getItemTag
 import taboolib.module.nms.setItemTag
-import kotlin.math.abs
 
 /**
  * model 段落处理器。
@@ -44,24 +39,15 @@ fun modelAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): ItemSt
     tag.putDeep("sertraline_data.model", states)
     var result = item.setItemTag(tag, true)
 
-    // 主模型：general 写到物品本身
+    // 主模型：general 写到物品本身。
+    // 与运行时共用 [GunModel.writeModel] 的同一套规则（纯数字 → CustomModelData，
+    // 路径 → item_model 组件，旧版本回退到路径 hash）：以前这里自己写一份，
+    // 纯数字 general 会被当成 "1001" 这样的 item_model id（无效），低版本则写入了
+    // 字符串 hash 而不是数字本身，与运行期切换的通道完全对不上。
     val general = states["general"]?.toString()
     if (general != null) {
-        if (VersionHelper.isOrAbove12005()) {
-            // 1.20.5+ 的 item_model 组件，值形如 kangelweapon:ofn_pistol
-            var nmsItem = asNMSCopy(result)
-            nmsItem.setComponentNMS("item_model", general)?.let { nmsItem = it }
-            result = asBukkitCopy(nmsItem)
-        } else {
-            // 低版本：路径 hash 成正整数写入 CustomModelData（0 不合法，MIN_VALUE 取绝对值仍为负）
-            val meta = result.itemMeta
-            if (meta == null) {
-                devLog("model: item meta is null, custom model data skipped.")
-            } else {
-                val hash = abs(general.hashCode())
-                PlatformCompat.setCustomModelData(meta, if (hash <= 0) 1 else hash)
-                result.itemMeta = meta
-            }
+        if (!GunModel.writeModel(result, general)) {
+            devLog("model: item meta is null, custom model data skipped.")
         }
     }
 

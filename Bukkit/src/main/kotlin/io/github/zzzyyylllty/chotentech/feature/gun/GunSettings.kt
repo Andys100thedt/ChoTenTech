@@ -44,8 +44,10 @@ class GunRecoilSettings(
  * `ballistics` 段：弹道。
  */
 class GunBallisticsSettings(
-    var gravity: Double = 0.05,
+    var gravity: Double = 0.005,
     var drag: Double = 0.99,
+    // 已废弃：方块射线本身逐体素推进，子步只是把同一段重复走几遍（见 GunBallistics.step）。
+    // 仍然解析这两个键，避免旧配置出现「未知键」告警，但不再参与计算。
     var subStep: Double = 0.5,
     var maxSubSteps: Int = 8,
     var maxBullets: Int = 400,
@@ -395,7 +397,7 @@ object GunSettings {
         run {
             val d = GunBallisticsSettings()
             ballistics = GunBallisticsSettings(
-                gravity = dbl(config, "ballistics.gravity", d.gravity),
+                gravity = dbl(config, "ballistics.gravity", d.gravity).coerceIn(0.0, 0.2),
                 drag = dbl(config, "ballistics.drag", d.drag),
                 subStep = dbl(config, "ballistics.sub-step", d.subStep).coerceAtLeast(0.05),
                 maxSubSteps = int(config, "ballistics.max-sub-steps", d.maxSubSteps).coerceAtLeast(1),
@@ -440,8 +442,20 @@ object GunSettings {
             }
             heat = GunHeatSettings(
                 capacity = capacity,
-                perShot = dbl(config, "heat.per-shot", d.perShot),
-                coolPerTick = dbl(config, "heat.cool-per-tick", d.coolPerTick).coerceAtLeast(0.0),
+                // per-shot / cool-per-tick 必须为正：0 冷却意味着任何一把打到上限的枪永远解不开锁，
+                // 负的 per-shot 则等于关掉整个热量系统。非法值回落缺省并告警。
+                perShot = dbl(config, "heat.per-shot", d.perShot).let {
+                    if (it.isFinite() && it > 0.0) it else d.perShot
+                },
+                coolPerTick = dbl(config, "heat.cool-per-tick", d.coolPerTick).let { raw ->
+                    if (raw.isFinite() && raw > 0.0) raw else {
+                        GunConfigReader.warn(
+                            "heat.cool-per-tick = $raw 非法（必须 > 0，否则热量永远不会下降、触顶后永久锁定），" +
+                                "已回落默认 ${d.coolPerTick}",
+                        )
+                        d.coolPerTick
+                    }
+                },
                 tierMild = sortedTiers[0],
                 tierHot = sortedTiers[1],
                 tierSevere = sortedTiers[2],
@@ -512,7 +526,10 @@ object GunSettings {
             val d = GunScopeSettings()
             scope = GunScopeSettings(
                 enabled = bool(config, "scope.enabled", d.enabled),
-                zoom = dbl(config, "scope.zoom", d.zoom).let { if (it > 1.0) it else d.zoom },
+                // 1.0 = 不放大（合法值）；只有非正 / 非法值才回落缺省
+                zoom = dbl(config, "scope.zoom", d.zoom).let {
+                    if (it.isFinite() && it >= 1.0) it.coerceAtMost(20.0) else d.zoom
+                },
                 moveMultiplier = dbl(config, "scope.move-multiplier", d.moveMultiplier)
                     .let { if (it in 0.05..1.0) it else d.moveMultiplier },
             )

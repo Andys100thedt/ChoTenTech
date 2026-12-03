@@ -23,8 +23,8 @@ data class HeldGunIdentity(val gunId: String, val instanceId: String) {
  * 其余字段只允许在主线程读写。
  *
  * ### 不在这里的数据
- * - 过热惩罚的「按实例暂存」（[GunHeatTracker] 的 penalties）：它必须**跨越**切栏时的清理，
- *   否则切一下栏就能把强制停火清掉；只在下线 / 重载时清。
+ * - 过热惩罚（`forcedStopUntil` / `heatLocked`）：它跟着**枪械物品**走（[GunHeatTracker] 写进
+ *   `sertraline_data.gun.penalty.*`），必须跨越切栏 / 下线 / 交易，放进会话里一清就没了。
  * - [GunPacketInput] 的限流窗口：它在 netty 线程上按包创建，不能顺带把会话也建出来。
  */
 class PlayerGunSession(val uuid: UUID) {
@@ -80,6 +80,14 @@ class PlayerGunSession(val uuid: UUID) {
     /** 上一次观测到的热量档位（0..3）；null = 本持枪周期还没观测过。 */
     var heatTier: Int? = null
 
+    /**
+     * 上一 tick 是否处于过热惩罚（强制停火 / 上限锁定）。
+     *
+     * 惩罚对账每 tick 要读一次物品 NBT —— 只在「现在有惩罚」或「上一 tick 还有」时才读，
+     * 否则每个持枪玩家每 tick 都白读一次。
+     */
+    var penaltyWasLive: Boolean = false
+
     // ==================== 停火重置窗口缓存 ====================
 
     /** [resetMs] 对应的 `lastShotMs`；开了新的一枪才重算（环境 / 配件属性要读 NBT）。 */
@@ -113,6 +121,52 @@ class PlayerGunSession(val uuid: UUID) {
 
     /** 出枪体力不足提示的上次时间（毫秒），用于节流。 */
     var lastDrawFailNoticeAt: Long = 0L
+
+    // ==================== 位移（散布的「移动中」判定） ====================
+
+    /**
+     * 上一 tick 的水平位置与当 tick 的水平速度（格/tick）。
+     *
+     * 原版 `Player#getVelocity()` 在正常走路时几乎为 0（玩家不是实体速度驱动），
+     * 所以 `spread.moving` 以前基本是死配置。这里由 1 tick 循环记录两次采样的位移。
+     * [movementTracked] 为 false 表示还没有上一 tick 的采样（刚上线 / 刚换世界），
+     * 此时散布回退到旧的 velocity 判定。
+     */
+    var lastPosX: Double = Double.NaN
+    var lastPosZ: Double = Double.NaN
+    var lastPosWorld: String? = null
+    var horizontalSpeed: Double = 0.0
+        private set
+
+    var movementTracked: Boolean = false
+        private set
+
+    /** 每 tick 调一次：用两次采样的水平位移算速度。 */
+    fun trackMovement(player: Player, ticksSinceLast: Int = 1) {
+        val location = try {
+            player.location
+        } catch (_: Exception) {
+            return
+        }
+        val world = location.world?.name
+        val dx = location.x - lastPosX
+        val dz = location.z - lastPosZ
+        if (lastPosX.isNaN() || lastPosZ.isNaN() || world != lastPosWorld) {
+            horizontalSpeed = 0.0
+            movementTracked = false
+        } else {
+            // 采样间隔可能不止 1 tick（低 TPS / 玩家被跳过），按间隔归一化回「格/tick」
+            val span = ticksSinceLast.coerceAtLeast(1)
+            horizontalSpeed = kotlin.math.sqrt(dx * dx + dz * dz) / span
+            movementTracked = true
+        }
+        lastPosX = location.x
+        lastPosZ = location.z
+        lastPosWorld = world
+    }
+
+    /** 是否在移动（> 0.055 格/tick ≈ 1.1 m/s，走路约 0.215、潜行约 0.065）。 */
+    fun isMovingByPosition(): Boolean = movementTracked && horizontalSpeed > 0.055
 
     // ==================== 名称 ====================
 

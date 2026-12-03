@@ -3,6 +3,7 @@ package io.github.zzzyyylllty.chotentech.feature.gun
 import org.bukkit.Particle
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import taboolib.module.nms.getItemTag
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -37,62 +38,106 @@ data class HeatMirror(
  * 但以前它们是玩家级字段，换实例（同型号两把轮换 / 切栏 / 背包换枪）就被清零 ——
  * 打满一把切另一把再切回来，强制停火与上限锁定全部失效。
  *
- * 现在离手时把惩罚按实例 ID 暂存进 [penalties]（**不随会话清理**，切栏也清不掉），
- * 重新拿起同一个实例时原样恢复；换到另一把真正凉着的枪则从零开始（那把枪本来就没过热）。
- * 判定入口只有一个：[GunStateManager] 在手持身份变化时调 [stash] / [restore]。
+ * 现在惩罚写进**枪械物品自身的 NBT**（`sertraline_data.gun.penalty.*`，不属于 [GunState]，
+ * [GunInstance.write] 只写自己那几个键，不会碰它）：
+ * - 以前按「玩家 UUID → 最多 8 把枪」的弱引用缓存，下线即清、第 9 把枪还会挤掉最旧的 ——
+ *   过热锁枪之后重进服务器、或者轮着拿 9 把枪，就能立刻继续开火，惩罚形同虚设；
+ * - 写进物品后，放下 / 交易 / 放进箱子 / 重登都跟着这把枪走，与 [GunState.wetJam] 同一套语义。
+ *
+ * 判定入口：[GunStateManager] 在手持身份变化时调 [restore]；离手前 [stash] 把当前惩罚补写回物品。
  */
 object GunHeatTracker {
 
-    /** 暂存的过热惩罚。 */
-    private data class HeatPenalty(val forcedStopUntil: Long, val heatLocked: Boolean)
+    /** 惩罚在枪械 NBT 下的子键（与 [GunState] 的 `sertraline_data.gun.*` 并列）。 */
+    private const val PENALTY_ROOT = "sertraline_data.gun.penalty"
 
-    /** 每个玩家最多暂存几把枪的惩罚（超出淘汰最旧的一项）。 */
-    private const val MAX_PENALTIES = 8
+    private const val KEY_FORCED_STOP = "$PENALTY_ROOT.forcedStopUntil"
 
-    /**
-     * uuid → (实例键 → 暂存的惩罚)。
-     *
-     * 刻意放在 [PlayerGunSession] 之外：会话在每次切栏时都会整个清掉，惩罚却必须跨过切栏。
-     * 只在下线（[forget]）与重载 / 关服（[clearAll]）时清。
-     */
-    private val penalties = ConcurrentHashMap<UUID, LinkedHashMap<String, HeatPenalty>>()
+    private const val KEY_HEAT_LOCKED = "$PENALTY_ROOT.heatLocked"
 
     // ==================== 过热惩罚的暂存 / 恢复 ====================
 
-    /** 把当前持有实例的惩罚暂存起来（离手 / 清状态前调用）。 */
-    fun stash(player: Player, session: PlayerGunSession) {
-        val identity = session.identity ?: return
-        val state = session.state ?: return
-        val now = System.currentTimeMillis()
-        val live = state.forcedStopUntil > now || state.heatLocked
-        val table = penalties[player.uniqueId]
-        if (!live) {
-            table?.let { synchronized(it) { it.remove(identity.key) } }
-            return
-        }
-        val target = table ?: penalties.computeIfAbsent(player.uniqueId) { LinkedHashMap() }
-        synchronized(target) {
-            // 顺手清掉已经过期且未锁定的项
-            target.entries.removeIf { it.value.forcedStopUntil <= now && !it.value.heatLocked }
-            target.remove(identity.key)
-            target[identity.key] = HeatPenalty(state.forcedStopUntil, state.heatLocked)
-            while (target.size > MAX_PENALTIES) {
-                val eldest = target.keys.firstOrNull() ?: break
-                target.remove(eldest)
-            }
+    /** 把 [state] 当前的惩罚写进 [item] 的 NBT（物品不是枪时静默忽略）。 */
+    fun writePenalty(item: ItemStack?, state: PlayerGunState) {
+        if (item == null || item.type.isAir) return
+        if (GunRegistry.gunOf(item) == null) return
+        try {
+            val tag = item.getItemTag()
+            tag.putDeep(KEY_FORCED_STOP, state.forcedStopUntil.coerceAtLeast(0L))
+            tag.putDeep(KEY_HEAT_LOCKED, if (state.heatLocked) 1 else 0)
+            tag.saveTo(item)
+        } catch (e: Exception) {
+            io.github.zzzyyylllty.chotentech.util.devLog("[Gun] 写入过热惩罚失败: ${e.message}")
         }
     }
 
     /**
-     * 把 [identity] 对应实例的惩罚装进当前状态（没有暂存就清零）。
+     * 把惩罚写回玩家主手那把枪（设置惩罚的那一刻调用，主手一定是枪）。
+     *
+     * `itemInMainHand` 每次返回一个新的包装对象，只改它不 `setItemInMainHand` 未必落盘，
+     * 所以这里写回一次；tick 末尾还有一次对账（见 [GunStateManager]），防止开火提交
+     * 用本 tick 开头的旧副本把它盖掉。
+     */
+    fun persistHeldPenalty(player: Player, state: PlayerGunState) {
+        val held = try {
+            player.inventory.itemInMainHand
+        } catch (_: Exception) {
+            return
+        }
+        writePenalty(held, state)
+        try {
+            player.inventory.setItemInMainHand(held)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 读 [item] 上记录的惩罚；没有 / 读取失败一律视为「无惩罚」。 */
+    internal fun readPenalty(item: ItemStack?): Pair<Long, Boolean> {
+        if (item == null || item.type.isAir) return 0L to false
+        return try {
+            val compound = item.getItemTag().getDeep("sertraline_data.gun") as? taboolib.module.nms.ItemTag
+                ?: return 0L to false
+            val penalty = compound["penalty"] as? taboolib.module.nms.ItemTag
+                ?: return 0L to false
+            val until = penalty["forcedStopUntil"]?.asLong()?.coerceAtLeast(0L) ?: 0L
+            val locked = (penalty["heatLocked"]?.asInt() ?: 0) != 0
+            until to locked
+        } catch (_: Exception) {
+            0L to false
+        }
+    }
+
+    /** 离手 / 清状态前，把当前惩罚补写回那把枪（[session] 里还留着它的物品快照）。 */
+    fun stash(player: Player, session: PlayerGunSession) {
+        val state = session.state ?: return
+        // 优先写会话里记着的那把枪：本 tick 主手可能已经换成别的枪了。
+        // 绝对不能在「主手已经是另一把枪」时把旧枪的惩罚写过去 —— 那会把一把凉着的枪直接锁死。
+        val snapshot = session.held
+        val held = if (snapshot != null) {
+            snapshot.item
+        } else {
+            val main = try {
+                player.inventory.itemInMainHand
+            } catch (_: Exception) {
+                return
+            }
+            val expected = session.identity?.instanceId.orEmpty()
+            val actual = GunInstance.read(main)?.instanceId.orEmpty()
+            if (expected.isNotEmpty() && actual != expected) return
+            main
+        }
+        writePenalty(held, state)
+    }
+
+    /**
+     * 把物品上记录着的惩罚装进当前状态（没有就清零）。
      *
      * `heatLocked` 恢复后由下一次 [applyHeatSnapshot] 按真实热量重新判定滞回（冷到解锁线以下就解）。
      */
     fun restore(player: Player, state: PlayerGunState, identity: HeldGunIdentity) {
-        val table = penalties[player.uniqueId]
-        val penalty = table?.let { synchronized(it) { it.remove(identity.key) } }
-        state.forcedStopUntil = penalty?.forcedStopUntil ?: 0L
-        state.heatLocked = penalty?.heatLocked ?: false
+        val (until, locked) = readPenalty(player.inventory.itemInMainHand)
+        state.forcedStopUntil = until
+        state.heatLocked = locked
     }
 
     /**
@@ -137,14 +182,15 @@ object GunHeatTracker {
         }
     }
 
-    /** 下线：连同暂存的惩罚一起丢掉。 */
-    fun forget(player: Player) {
-        penalties.remove(player.uniqueId)
-    }
+    /**
+     * 下线：惩罚已经写在物品 NBT 上（见 [stash] / [writePenalty]），这里没有需要清的玩家级缓存。
+     *
+     * 保留这个入口是为了调用方（[GunStateManager.forget]）不用跟着改签名。
+     */
+    fun forget(player: Player) = Unit
 
-    fun clearAll() {
-        penalties.clear()
-    }
+    /** 重载 / 关服：惩罚属于物品，不随配置重载失效。 */
+    fun clearAll() = Unit
 
     // ==================== 查询 ====================
 
@@ -207,11 +253,20 @@ object GunHeatTracker {
     ) {
         val cap = capacity.coerceAtLeast(1.0)
         // 上限锁定闩
+        var penaltyChanged = false
         if (heat >= cap - 1e-6) {
-            state.heatLocked = true
+            if (!state.heatLocked) {
+                state.heatLocked = true
+                penaltyChanged = true
+            }
         } else if (heat < cap * GunSettings.heat.unlockRatio) {
-            state.heatLocked = false
+            if (state.heatLocked) {
+                state.heatLocked = false
+                penaltyChanged = true
+            }
         }
+        // 惩罚写进物品：重登 / 换枪 / 放进箱子都跟着这把枪走
+        if (penaltyChanged) persistHeldPenalty(player, state)
 
         val tierBefore = session.heatTier
         val tierAfter = GunSettings.heatTier(heat, cap)
@@ -228,6 +283,7 @@ object GunHeatTracker {
             if (tierAfter >= 3) {
                 val stopMs = GunSettings.heat.severeStopMs.coerceAtLeast(0L)
                 state.forcedStopUntil = System.currentTimeMillis() + stopMs
+                persistHeldPenalty(player, state)
                 sendActionBar(
                     player,
                     "<#E08A98>枪管严重过热，强制停火 <#A9B4C3>| <#EFDF8F>冷却 " +

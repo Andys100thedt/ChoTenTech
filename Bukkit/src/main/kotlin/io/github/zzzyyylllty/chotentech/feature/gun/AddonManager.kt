@@ -70,9 +70,19 @@ object AddonManager {
         }
     }
 
-    /** 已安装且定义仍存在的配件；定义已删除 / 改名的条目被忽略（见 [staleAddons]）。 */
-    fun installed(held: ItemStack): List<AddonData> =
-        readAddons(held).values.mapNotNull { GunRegistry.addon(it.id)?.atLevel(it.level) }
+    /**
+     * 已安装且定义仍存在的配件；定义已删除 / 改名的条目被忽略（见 [staleAddons]）。
+     *
+     * 传了 [gun] 时还会过滤掉**已不适配**的条目（槽位被配置删掉、`gunType` / 口径被改窄之后
+     * 留在这把枪上的老配件）：这些配件既卸不下来（菜单按「不支持的槽位」拦掉），
+     * 又能继续按 [effectiveAttributes] 加属性，等于给老枪白送永久增益。
+     */
+    fun installed(held: ItemStack, gun: GunData? = null): List<AddonData> =
+        readAddons(held).entries.mapNotNull { (slot, entry) ->
+            val addon = GunRegistry.addon(entry.id) ?: return@mapNotNull null
+            if (gun != null && !compatible(gun, addon, slot)) return@mapNotNull null
+            addon.atLevel(entry.level)
+        }
 
     /**
      * 「失效配件」：NBT 里记录了，但注册表里已找不到定义（配件被删除或改名）。
@@ -183,7 +193,7 @@ object AddonManager {
      */
     fun effectiveAttributes(gun: GunData, held: ItemStack, player: Player? = null): GunAttributes {
         val base = gun.attributes
-        val addons = installed(held)
+        val addons = installed(held, gun)
         fun sum(key: String): Double = addons.sumOf { it.attributes[key] ?: 0.0 }
         val attributes = GunAttributes(
             machineEfficiency = (base.machineEfficiency + sum("machineEfficiency")).coerceIn(0.0, 100.0),
@@ -199,11 +209,16 @@ object AddonManager {
         return if (player == null) attributes else GunEnvironment.apply(player, attributes)
     }
 
-    fun suppressor(held: ItemStack): Double =
-        installed(held).map { it.suppressor }.filter { it > 0.0 }.minOrNull() ?: 1.0
+    fun suppressor(held: ItemStack, gun: GunData? = null): Double =
+        installed(held, gun).map { it.suppressor }.filter { it > 0.0 }.minOrNull() ?: 1.0
 
-    fun zoom(held: ItemStack): Double =
-        GunRegistry.addon(readAddons(held)["SIGHT"]?.id)?.zoom ?: 1.0
+    fun zoom(held: ItemStack, gun: GunData? = null): Double {
+        val entry = readAddons(held)["SIGHT"] ?: return 1.0
+        val addon = GunRegistry.addon(entry.id) ?: return 1.0
+        // 瞄具同样要过适配校验：换枪后留下的「装不上的瞄具」不该继续提供视野倍率
+        if (gun != null && !compatible(gun, addon, "SIGHT")) return 1.0
+        return addon.zoom
+    }
 
-    fun hasThermal(held: ItemStack): Boolean = installed(held).any { it.thermal }
+    fun hasThermal(held: ItemStack, gun: GunData? = null): Boolean = installed(held, gun).any { it.thermal }
 }

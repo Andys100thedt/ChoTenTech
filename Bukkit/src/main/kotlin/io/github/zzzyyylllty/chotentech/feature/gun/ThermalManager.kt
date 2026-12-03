@@ -96,7 +96,7 @@ object ThermalManager : PacketListener {
     // ==================== 每 tick ====================
 
     fun tick(player: Player, state: PlayerGunState, held: org.bukkit.inventory.ItemStack, hasGun: Boolean) {
-        if (!hasGun || !state.ads || !AddonManager.hasThermal(held) || !GunSettings.thermal.enabled) {
+        if (!hasGun || !state.ads || !AddonManager.hasThermal(held, GunRegistry.gunOf(held)) || !GunSettings.thermal.enabled) {
             clear(player)
             return
         }

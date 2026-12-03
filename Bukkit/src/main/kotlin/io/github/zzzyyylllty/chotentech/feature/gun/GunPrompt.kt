@@ -55,9 +55,10 @@ object GunPrompt {
 
         try {
             val subtitle = mmUtil.deserialize(message.legacyToMiniMessage())
-            // 只发 subtitle：`showTitle` 会连主标题与 times 一起下发，
-            // 抢占成就 / 公告等其它插件的 title 通道，并让淡入淡出反复重播。
-            // 空主标题 + 0 淡入是「只借副标题用一下」的最小写法。
+            // 原版没有「只显示副标题」的包：只发 SUBTITLE 部件时客户端只会把它记下来，
+            // 不会启动标题动画 —— 表现就是这些提示**完全不显示**。必须随主标题（空）与
+            // times 一起下发才能把副标题画出来。空主标题会盖掉别的插件正在显示的标题，
+            // 这是原版协议的限制，换来的是提示真的可见。
             player.showTitle(
                 Title.title(
                     Component.empty(),

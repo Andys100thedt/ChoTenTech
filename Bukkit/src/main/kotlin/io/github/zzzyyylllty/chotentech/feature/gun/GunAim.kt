@@ -51,6 +51,9 @@ object GunAim {
     /** 未配置时的默认缩放倍数。 */
     private const val DEFAULT_ZOOM = 2.5
 
+    /** 缩放下限/上限（与 [GunZoom.MAX_ZOOM] 一致，防止配置写成 50 倍直接黑屏）。 */
+    private const val MAX_ZOOM = 20.0
+
     /** 未配置时的默认瞄准移速系数。 */
     private const val DEFAULT_MOVE_MULTIPLIER = 0.55
 
@@ -200,14 +203,53 @@ object GunAim {
         // 统一走 setAds：瞄准的全部副作用（移速 / FOV / 模型）只有一处实现，
         // 避免这里和 setAds 各写一份、以后只改了一边。
         setAds(player, true)
-        val zoomText = fmt(zoomOf(gun))
-        sendActionBar(player, "<#8FD4A6>进入瞄准 <#A9B4C3>| <#EFDF8F>${zoomText}x")
-    }
+        val zoomText = fmt(adsZoom(gun, player.inventory.itemInMainHand))
+        sendActionBar(player, "<#8FD4A6>进入瞄准 <#A9B4C3>| <#EFDF8F>${zoomText}x")    }
 
-    /** 这把枪的缩放倍数：`gun.usage.zoom`（YAML 可选），缺省 [DEFAULT_ZOOM]。 */
+    /**
+     * 这把枪的缩放倍数：`gun.usage.zoom`（YAML 可选），缺省回落到全局 `scope.zoom`。
+     *
+     * `1.0` 是**合法值**（= 不放大，[GunZoom] 会按「不缩放」处理）：
+     * 以前这里要求 `> 1.0`，于是配置里写 `zoom: 1.0`（文档与 yml 都写着「1.0 = 不放大」）
+     * 反而被替换成硬编码的 2.5x —— 想关掉开镜放大的枪永远关不掉。
+     */
     fun zoomOf(gun: GunData): Double {
         val raw = gun.usage.zoom
-        return if (raw.isFinite() && raw > 1.0) raw.coerceAtMost(20.0) else DEFAULT_ZOOM
+        val fallback = GunSettings.scope.zoom.takeIf { it.isFinite() } ?: DEFAULT_ZOOM
+        val value = if (raw.isFinite() && raw > 0.0) raw else fallback
+        return value.coerceIn(1.0, MAX_ZOOM)
+    }
+
+    /**
+     * 瞄准时**实际生效**的视野倍率：枪本身的开镜倍率与瞄具倍率取较大者。
+     *
+     * 以前 FOV 只看 `gun.usage.zoom`、散布收窄只看瞄具倍率：装一只 4 倍镜，
+     * 菜单里写着「瞄具倍率 4x」，画面却还是默认 2.5 倍。现在两边都以这个值为准。
+     */
+    fun adsZoom(gun: GunData, held: org.bukkit.inventory.ItemStack): Double {
+        val sight = try {
+            AddonManager.zoom(held, gun)
+        } catch (_: Exception) {
+            1.0
+        }
+        val gunZoom = zoomOf(gun)
+        return if (sight.isFinite() && sight > gunZoom) sight.coerceAtMost(MAX_ZOOM) else gunZoom
+    }
+
+    /**
+     * 散布收窄用的倍率：只算**显式配置**的缩放（枪的 `usage.zoom` 或瞄具 `zoom`），没有就 1.0。
+     *
+     * 不能直接用 [zoomOf]：它会把「没配缩放」的枪回落成全局 2.5x，
+     * 于是所有枪的 ADS 散布都会凭空收紧 2.5 倍（`spread.ads / zoom`）。
+     */
+    fun spreadZoom(gun: GunData, held: org.bukkit.inventory.ItemStack): Double {
+        val gunZoom = gun.usage.zoom.takeIf { it.isFinite() && it > 1.0 } ?: 1.0
+        val sight = try {
+            AddonManager.zoom(held, gun)
+        } catch (_: Exception) {
+            1.0
+        }
+        return maxOf(gunZoom, if (sight.isFinite() && sight > 1.0) sight else 1.0).coerceIn(1.0, 8.0)
     }
 
     /**
@@ -236,8 +278,10 @@ object GunAim {
         }
         applyMoveSpeed(player, ads)
         if (ads) {
-            val gun = GunRegistry.gunOf(player.inventory.itemInMainHand)
-            if (GunSettings.scope.enabled) GunZoom.setZoom(player, gun?.let { zoomOf(it) } ?: DEFAULT_ZOOM)
+            val held = player.inventory.itemInMainHand
+            val gun = GunRegistry.gunOf(held)
+            // 视野倍率 = max(枪的开镜倍率, 瞄具倍率)：装 4 倍镜时画面确实放大 4 倍
+            if (GunSettings.scope.enabled) GunZoom.setZoom(player, gun?.let { adsZoom(it, held) } ?: DEFAULT_ZOOM)
             GunModel.applyModel(player, GunModel.State.AIMING)
         } else {
             GunZoom.clear(player)

@@ -45,6 +45,19 @@ object GunPacketInput : PacketListener {
     /** 记录被丢弃的信号数，便于排查「是不是限流太紧」。 */
     private val dropped = ConcurrentHashMap<UUID, Long>()
 
+    /**
+     * 当前主手拿着枪的玩家（由 [GunStateManager] 每 tick 维护）。
+     *
+     * 网络线程**不能**调 `Bukkit.getPlayer`（非线程安全 API）。改动前每个挥臂包都会
+     * 在 netty 线程查一次玩家、再往主线程排一个任务 —— 没拿枪的玩家（占绝大多数）也在排。
+     * 现在先用这张表过滤，非持枪玩家零开销，主线程也不用处理无用任务。
+     */
+    private val armed = ConcurrentHashMap.newKeySet<UUID>()
+
+    fun setArmed(uuid: UUID, holding: Boolean) {
+        if (holding) armed.add(uuid) else armed.remove(uuid)
+    }
+
     fun droppedCount(player: Player): Long = dropped[player.uniqueId] ?: 0L
 
     fun isRegistered(): Boolean = registered
@@ -72,28 +85,30 @@ object GunPacketInput : PacketListener {
 
     override fun onPacketReceive(event: PacketReceiveEvent) {
         val uuid = event.user.uuid ?: return
-        val player = Bukkit.getPlayer(uuid) ?: return
+        // 主手不是枪的玩家直接跳过：不查 Bukkit 玩家、不排主线程任务
+        if (!armed.contains(uuid)) return
         when (event.packetType) {
             PacketType.Play.Client.PLAYER_DIGGING -> {
                 // 用枚举名称而非编译期枚举常量，兼容 PacketEvents 2.10~2.14 的命名差异。
                 when (WrapperPlayClientPlayerDigging(event).action.toString().uppercase()) {
                     "START_DESTROY_BLOCK", "START_DIGGING" ->
-                        dispatch(player, GunShoot.TriggerSignal.PRESS)
+                        dispatch(uuid, GunShoot.TriggerSignal.PRESS)
                     "ABORT_DESTROY_BLOCK", "CANCEL_DIGGING", "RELEASE_USE_ITEM", "STOP_DESTROY_BLOCK",
                     "FINISH_DIGGING", "DROP_ITEM", "DROP_ITEM_STACK", "SWAP_ITEM_WITH_OFFHAND" ->
-                        dispatch(player, GunShoot.TriggerSignal.RELEASE)
+                        dispatch(uuid, GunShoot.TriggerSignal.RELEASE)
                     else -> Unit
                 }
             }
-            PacketType.Play.Client.ANIMATION -> dispatch(player, GunShoot.TriggerSignal.PRESS)
-            PacketType.Play.Client.HELD_ITEM_CHANGE -> dispatch(player, GunShoot.TriggerSignal.RELEASE)
+            PacketType.Play.Client.ANIMATION -> dispatch(uuid, GunShoot.TriggerSignal.PRESS)
+            PacketType.Play.Client.HELD_ITEM_CHANGE -> dispatch(uuid, GunShoot.TriggerSignal.RELEASE)
             else -> Unit
         }
     }
 
-    private fun dispatch(player: Player, signal: GunShoot.TriggerSignal) {
-        if (!consumeBudget(player)) return
+    private fun dispatch(uuid: UUID, signal: GunShoot.TriggerSignal) {
+        if (!consumeBudget(uuid)) return
         submit(async = false) {
+            val player = Bukkit.getPlayer(uuid) ?: return@submit
             if (player.isOnline) GunShoot.onPacketTrigger(player, signal)
         }
     }
@@ -104,8 +119,7 @@ object GunPacketInput : PacketListener {
      * 滑动窗口按玩家惰性推进：只有真的发包时才读写自己的计数，
      * 不发包的玩家零开销，也不需要额外定时任务。
      */
-    private fun consumeBudget(player: Player): Boolean {
-        val uuid = player.uniqueId
+    private fun consumeBudget(uuid: UUID): Boolean {
         val now = System.nanoTime()
         val start = windowStart[uuid]
         if (start == null || now - start >= SIGNAL_WINDOW_NANOS) {
@@ -127,12 +141,14 @@ object GunPacketInput : PacketListener {
      */
     fun forget(player: Player) {
         val uuid = player.uniqueId
+        armed.remove(uuid)
         windowStart.remove(uuid)
         windowUsed.remove(uuid)
         dropped.remove(uuid)
     }
 
     fun forgetAll() {
+        armed.clear()
         windowStart.clear()
         windowUsed.clear()
         dropped.clear()

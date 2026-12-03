@@ -457,8 +457,17 @@ object GunDebugCommand {
         }
 
         val items = try {
-            if (isAddon) List(count) { AddonItems.build(id, player, level) }
-            else listOf(Sertraline.api().buildItem(id, player, amount = count))
+            // 枪 / 弹匣是**带实例身份**的物品：构建时就会写死一个 instanceId 和 NBT 状态。
+            // 以前非配件一律 `buildItem(id, amount = count)` 构建成一叠（最多 2268 个），
+            // 整叠共享同一个 instanceId —— 弹匣菜单的身份绑定、读条的中断判定全都会错乱，
+            // 没有 setMaxStackSize 的服务端上还能真的叠在一起。这类物品必须逐个构建。
+            val sample = Sertraline.api().buildItem(id, player, amount = 1)
+            val instanced = sample != null && (GunRegistry.gunOf(sample) != null || GunRegistry.magOf(sample) != null)
+            when {
+                isAddon -> List(count) { AddonItems.build(id, player, level) }
+                instanced -> List(count) { Sertraline.api().buildItem(id, player, amount = 1) }
+                else -> listOf(Sertraline.api().buildItem(id, player, amount = count))
+            }
         } catch (e: Exception) {
             sender.sendComponent("<#E08A98>构建物品失败: ${e.message}")
             return

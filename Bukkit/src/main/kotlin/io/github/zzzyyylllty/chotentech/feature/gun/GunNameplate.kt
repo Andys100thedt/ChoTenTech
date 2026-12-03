@@ -57,7 +57,6 @@ object GunNameplate {
      * @return true = 名称发生了变化并已写回物品
      */
     fun refreshHeld(player: Player, held: ItemStack, gun: GunData, state: GunState): Boolean {
-        if (!GunSettings.nameplate.enabled) return false
         if (!render(player, held, state, maxDurability(gun, held))) return false
         // 必须**无条件**写回主手：`itemInMainHand` 每次调用都会新建一个 CraftItemStack
         // 包装对象（mirror），所以拿 `===` 去比对永远为 false —— 那样服务端名称变了、
@@ -75,7 +74,6 @@ object GunNameplate {
      * 1 tick 循环用：只改 [frame] 的物品并标脏，由 tick 末尾统一写回主手（每 tick 最多写回一次）。
      */
     fun renderInto(player: Player, frame: HeldFrame): Boolean {
-        if (!GunSettings.nameplate.enabled) return false
         if (!render(player, frame.item, frame.gunState, maxDurability(frame.gun, frame.item))) return false
         frame.markDirty()
         return true
@@ -121,14 +119,32 @@ object GunNameplate {
         }
 
         val base = baseName(item, meta) ?: return false
-        // 「满耐久就不显示」= 一点都没掉。用 0.999 会让 999/1000 这种只掉 0.1%
-        // 的情况也把后缀吞掉，玩家看起来像「这枪根本没有耐久系统」。
-        val suffix = if (settings.hideWhenFull && ratio >= 1.0) "" else buildSuffix(settings, current, max, ratio, state)
-        val target = base + suffix
 
         val key = state.instanceId.ifEmpty { "shared" }
         // 真正的 LRU（accessOrder + removeEldestEntry），超过上限自动淘汰最久未用的实例
         val previous = PlayerGunSessions.of(player).rendered
+
+        // 功能被关掉：把名称**还原一次**基础名。以前这里直接 return，物品会永远停在
+        // 关闭那一刻的 `[873/1000]`，玩家再也看不到真实名字。
+        if (!settings.enabled) {
+            if (synchronized(previous) { previous[key] } == base) return false
+            return try {
+                meta.displayName(mmUtil.deserialize(base.legacyToMiniMessage()))
+                item.itemMeta = meta
+                synchronized(previous) { previous[key] = base }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        // 「满耐久就不显示」= 一点都没掉。用 0.999 会让 999/1000 这种只掉 0.1%
+        // 的情况也把后缀吞掉，玩家看起来像「这枪根本没有耐久系统」。
+        val suffix = if (settings.hideWhenFull && ratio >= 1.0) "" else buildSuffix(settings, base, current, max, ratio, state)
+        // 模板里写了 {name} 就按模板位置拼（以前把 {name} 换成空串、再把基础名硬放在最前，
+        // `[{cur}/{max}] {name}` 这种写法会变成「名字 [873/1000]」顺序全反）。
+        val target = if (suffix.isNotEmpty() && settings.format.contains("{name}")) suffix else base + suffix
+
         if (synchronized(previous) { previous[key] } == target) return false
 
         return try {
@@ -214,6 +230,7 @@ object GunNameplate {
 
     private fun buildSuffix(
         settings: GunNameplateSettings,
+        base: String,
         current: Double,
         max: Double,
         ratio: Double,
@@ -232,7 +249,7 @@ object GunNameplate {
             else -> ""
         }
         return settings.format
-            .replace("{name}", "")
+            .replace("{name}", base)
             .replace("{cur}", num(current))
             .replace("{max}", num(max))
             .replace("{percent}", String.format(Locale.US, "%d%%", (ratio * 100).toInt()))

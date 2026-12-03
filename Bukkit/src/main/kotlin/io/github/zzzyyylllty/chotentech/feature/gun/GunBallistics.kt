@@ -2,6 +2,7 @@ package io.github.zzzyyylllty.chotentech.feature.gun
 
 import io.github.zzzyyylllty.chotentech.util.devLog
 import org.bukkit.FluidCollisionMode
+import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Particle
@@ -15,7 +16,6 @@ import org.bukkit.util.BoundingBox
 import org.bukkit.util.Vector
 import java.util.UUID
 import kotlin.math.abs
-import kotlin.math.ceil
 
 /**
  * 一发飞行中的子弹。
@@ -88,6 +88,11 @@ object GunBallistics {
     var blockHits: Long = 0L
         private set
 
+    /** 在途子弹已满、且射手自己一发在飞的都没有时，被丢弃的生发次数。 */
+    @Volatile
+    var droppedFull: Long = 0L
+        private set
+
     /**
      * 枪械系统自己的 tick 计数（每次 [tick] 自增 1）。
      *
@@ -132,9 +137,21 @@ object GunBallistics {
         val speedPerTick = (gun.attributes.bulletSpeed / 20.0) * ammo.speedMult * speedMult
         val dir = direction.clone().normalize()
         val velocity = dir.clone().multiply(speedPerTick)
-        // 同时存在的子弹上限：超了就把最早的一发回收
-        while (bullets.isNotEmpty() && bullets.size >= cfg.maxBullets.coerceAtLeast(1)) {
-            bullets.removeFirst()
+        // 同时存在的子弹上限：
+        // 以前超限就直接 `removeFirst()`，把**最早**的一发（可能是别人的狙击中弹）删掉 ——
+        // 一个人拿霰弹枪扫射就能让全服所有人的在途子弹凭空消失。
+        // 现在先回收**射手自己**最早的子弹；自己一发都没有（别人已经占满上限）时，
+        // 这一发不再生成，而不是挤掉别人的。
+        val cap = cfg.maxBullets.coerceAtLeast(1)
+        if (bullets.size >= cap) {
+            val own = bullets.firstOrNull { it.owner == player.uniqueId }
+            if (own != null) {
+                bullets.remove(own)
+            } else {
+                droppedFull++
+                devLog { "[Gun] 在途子弹已达上限 ${bullets.size}/$cap，本次未生成（不属于该射手的子弹不会被回收）" }
+                return
+            }
         }
         val pierce = pierceCountOf(ammo)
         bullets.addLast(
@@ -229,83 +246,103 @@ object GunBallistics {
         val targets = findEntityHits(bullet, start, dir, tickLength)
         var cursor = 0
 
-        val steps = ceil(tickLength / cfg.subStep.coerceAtLeast(0.01)).toInt()
-            .coerceIn(1, cfg.maxSubSteps.coerceAtLeast(1))
-        val stepLen = tickLength / steps
-
-        for (stepIndex in 0 until steps) {
-            val segmentStart = stepIndex * stepLen
-            val segmentLength = if (stepIndex == steps - 1) tickLength - segmentStart else stepLen
-            val from = start.clone().add(dir.clone().multiply(segmentStart))
-
-            // 3) 子步方块检测
-            val hit = try {
-                world.rayTraceBlocks(from, dir, segmentLength, FluidCollisionMode.NEVER, true)
-            } catch (_: Exception) {
-                null
-            }
-            val block = hit?.hitBlock
-            val hitPos = hit?.hitPosition
-            val blockAt = if (block != null && hitPos != null) {
-                segmentStart + from.toVector().distance(hitPos)
-            } else {
-                Double.POSITIVE_INFINITY
-            }
-            val segmentEnd = minOf(segmentStart + segmentLength, blockAt)
-
-            // 先结算落在方块之前（或本子步之内）的实体命中，按穿入距离由近到远
-            while (cursor < targets.size && targets[cursor].first <= segmentEnd) {
-                val (entryDistance, target) = targets[cursor++]
-                if (target.uniqueId in bullet.hitEntityIds || target.isDead) continue
-                bullet.hitEntityIds += target.uniqueId
-                val hitPoint = start.clone().add(dir.clone().multiply(entryDistance))
-                // 伤害衰减必须使用本次命中点的距离，而不是本 tick 开始时的累计距离。
-                // 高速子弹可能在一个 tick 内飞过很长距离，否则近距离命中会被错误地按 0 距离结算。
-                val hitDistance = startTraveled + entryDistance
-                entityHits++
-                devLog {
-                    "[Gun] 命中实体 type=${target.type} 距离=${"%.2f".format(hitDistance)} " +
-                        "伤害基数=${"%.2f".format(bullet.damage)} 穿甲=${bullet.ammo.penetration}"
-                }
-                GunDamage.applyHit(bullet, target, hitPoint, hitDistance)
-                bullet.entityPierceLeft = consumePierce(bullet.entityPierceLeft)
-                if (bullet.entityPierceLeft <= 0) return true
-            }
-
-            if (block != null && hitPos != null) {
-                if (bullet.blockPierceLeft > 0 && canPierce(block)) {
-                    val thickness = thicknessOf(block, from.toVector(), dir, segmentLength)
-                    bullet.blockPierceLeft = consumePierce(bullet.blockPierceLeft)
-                    bullet.velocity = bullet.velocity.multiply(1.0 - bullet.speedLoss)
-                    bullet.damage *= (1.0 - bullet.damageLoss)
-                    // 挪到方块另一侧，完成这次穿透，避免下一子步又打在同一面墙上。
-                    val exit = hitPos.clone().add(dir.clone().multiply(thickness + 0.05))
-                    val exitDistance = startVec.distance(exit)
-                    if (startTraveled + exitDistance >= maxRange) return true
-                    bullet.traveled = startTraveled + exitDistance
-                    bullet.pos = exit.toLocation(world)
-                    // 穿透次数用完也不立即回收：继续飞行，能命中墙后的目标，再遇到方块才停下。
-                    // 穿透后本 tick 不再推进（避免一 tick 连穿多堵墙），下一 tick 从背面重新检测实体。
-                    spawnTracer(world, bullet.pos)
-                    return false
-                }
-                // 打不穿：停在方块表面
-                blockHits++
-                playBlockHit(world, hitPos.toLocation(world))
-                return true
-            }
-
-            // 4) 推进
-            bullet.pos = start.clone().add(dir.clone().multiply(segmentStart + segmentLength))
-            bullet.traveled = startTraveled + segmentStart + segmentLength
-
-            // The clamped segment reaches maxRange exactly; expire immediately instead of creating an extra segment.
-            if (bullet.traveled >= maxRange - 1e-9) return true
+        // 3) 整段一次方块检测。
+        //
+        // 以前把这一 tick 的位移再切成最多 maxSubSteps 个子步、每个子步各做一次 rayTraceBlocks。
+        // 但 `rayTraceBlocks` 本身就是逐体素推进的，子步只会把同一段射线重复走几遍
+        // （子弹上限 400 发 × 8 子步 = 3200 次/ tick），实体顺序也已经由第 2 步一次排好。
+        // 终点落在未加载区块时直接回收：射线穿过未加载区块会触发主线程同步加载，卡服。
+        val endX = kotlin.math.floor(start.x + dir.x * tickLength).toInt() shr 4
+        val endZ = kotlin.math.floor(start.z + dir.z * tickLength).toInt() shr 4
+        if (!isChunkLoaded(world, endX, endZ)) return true
+        val hit = try {
+            world.rayTraceBlocks(start, dir, tickLength, FluidCollisionMode.NEVER, true)
+        } catch (_: Exception) {
+            null
         }
+        val block = hit?.hitBlock
+        val hitPos = hit?.hitPosition
+        val blockAt = if (block != null && hitPos != null) {
+            startVec.distance(hitPos)
+        } else {
+            Double.POSITIVE_INFINITY
+        }
+        val segmentEnd = minOf(tickLength, blockAt)
+
+        // 先结算落在方块之前（或本段之内）的实体命中，按穿入距离由近到远
+        while (cursor < targets.size && targets[cursor].first <= segmentEnd) {
+            val (entryDistance, target) = targets[cursor++]
+            if (target.uniqueId in bullet.hitEntityIds || target.isDead) continue
+            bullet.hitEntityIds += target.uniqueId
+            val hitPoint = start.clone().add(dir.clone().multiply(entryDistance))
+            // 伤害衰减必须使用本次命中点的距离，而不是本 tick 开始时的累计距离。
+            // 高速子弹可能在一个 tick 内飞过很长距离，否则近距离命中会被错误地按 0 距离结算。
+            val hitDistance = startTraveled + entryDistance
+            entityHits++
+            devLog {
+                "[Gun] 命中实体 type=${target.type} 距离=${"%.2f".format(hitDistance)} " +
+                    "伤害基数=${"%.2f".format(bullet.damage)} 穿甲=${bullet.ammo.penetration}"
+            }
+            val stoppedByArmor = GunDamage.applyHit(bullet, target, hitPoint, hitDistance)
+            bullet.entityPierceLeft = consumePierce(bullet.entityPierceLeft)
+            // 穿透一个人之后，后续目标要按 penetration.speed-loss / damage-loss 衰减
+            // （以前只对方块穿透生效，实体穿透等于白送满伤害）。
+            bullet.damage *= (1.0 - bullet.damageLoss)
+            bullet.velocity = bullet.velocity.multiply(1.0 - bullet.speedLoss)
+            // 没击穿的护甲会把这一发留在目标身上
+            if (stoppedByArmor) return true
+            if (bullet.entityPierceLeft <= 0) return true
+        }
+
+        if (block != null && hitPos != null) {
+            if (bullet.blockPierceLeft > 0 && canPierce(block)) {
+                val thickness = thicknessOf(block, startVec, dir, tickLength)
+                bullet.blockPierceLeft = consumePierce(bullet.blockPierceLeft)
+                bullet.velocity = bullet.velocity.multiply(1.0 - bullet.speedLoss)
+                bullet.damage *= (1.0 - bullet.damageLoss)
+                // 挪到方块另一侧，完成这次穿透，避免下一 tick 又打在同一面墙上。
+                val exit = hitPos.clone().add(dir.clone().multiply(thickness + 0.05))
+                val exitDistance = startVec.distance(exit)
+                if (startTraveled + exitDistance >= maxRange) return true
+                bullet.traveled = startTraveled + exitDistance
+                bullet.pos = exit.toLocation(world)
+                // 穿透次数用完也不立即回收：继续飞行，能命中墙后的目标，再遇到方块才停下。
+                // 穿透后本 tick 不再推进（避免一 tick 连穿多堵墙），下一 tick 从背面重新检测实体。
+                spawnTracer(world, bullet.pos)
+                return false
+            }
+            // 打不穿：停在方块表面
+            blockHits++
+            playBlockHit(world, hitPos.toLocation(world))
+            return true
+        }
+
+        // 4) 推进
+        bullet.pos = start.clone().add(dir.clone().multiply(tickLength))
+        bullet.traveled = startTraveled + tickLength
+
+        // 截断到射程上限的那一段到点即回收，不必再多活一 tick
+        if (bullet.traveled >= maxRange - 1e-9) return true
 
         // 5) 曳光（每 tick 1 个）
         spawnTracer(world, bullet.pos)
         return false
+    }
+
+    /**
+     * 区块是否已加载。
+     *
+     * 新版 Paper 把 `World#isChunkLoaded(x, z)` 标了 deprecated，优先用带 `getChunkAtAsyncUrgently` 的
+     * 语义没有意义 —— 这里只需要一个「不触发加载的只读判断」，退回 `isChunkGenerated` + 运行时
+     * 兜底：老服务端上 `isChunkLoaded` 仍可用。
+     */
+    @Suppress("DEPRECATION")
+    private fun isChunkLoaded(world: World, chunkX: Int, chunkZ: Int): Boolean {
+        return try {
+            world.isChunkLoaded(chunkX, chunkZ)
+        } catch (_: Throwable) {
+            true
+        }
     }
 
     // ==================== 方块穿透判定 ====================
@@ -484,7 +521,12 @@ object GunBallistics {
                     entity.uniqueId != bullet.owner &&
                     entity.uniqueId !in bullet.hitEntityIds &&
                     !entity.isDead &&
-                    entity.health > 0.0
+                    entity.health > 0.0 &&
+                    // 不可伤害的目标（创造 / 旁观 / invulnerable）不能挡子弹：
+                    // 以前 [GunDamage.applyHit] 会整体作废，但弹道这边仍把它当成一次命中、
+                    // 扣掉一次穿透 —— 一个创造模式管理员站在两人中间就能把所有子弹吸光。
+                    !entity.isInvulnerable &&
+                    !(entity is Player && (entity.gameMode == GameMode.CREATIVE || entity.gameMode == GameMode.SPECTATOR))
             }
         } catch (_: Exception) {
             emptyList()

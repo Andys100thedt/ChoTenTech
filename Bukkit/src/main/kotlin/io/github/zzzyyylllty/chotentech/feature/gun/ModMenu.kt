@@ -56,6 +56,16 @@ object ModMenu {
             val entry = installed[slot]
             val addon = GunRegistry.addon(entry?.id)
             inventory.setItem(position, when {
+                // 槽位已不被这把枪支持、但 NBT 里还留着配件：
+                // 必须显示成「可卸载」，否则这个配件永远卸不下来，还继续按旧配置加属性
+                gun.addonSlots.none { it.equals(slot, true) } && entry != null -> menuItem(
+                    Material.BARRIER, "<#E08A98>$slot · 槽位不再支持</#E08A98>",
+                    listOf(
+                        "<#A9B4C3>这把枪已不支持该配件槽",
+                        "<#6E7A8C>属性计算已忽略该配件",
+                        "<#DFBD7C>点击卸下（不返还物品）",
+                    ),
+                )
                 gun.addonSlots.none { it.equals(slot, true) } -> menuItem(
                     Material.BARRIER, "<#6E7A8C>$slot</#6E7A8C>", listOf("<#E08A98>此枪不支持"),
                 )
@@ -87,8 +97,21 @@ object ModMenu {
         val addonSlot = SLOT_POSITIONS.entries.firstOrNull { it.value == slot }?.key ?: return
         val held = player.inventory.itemInMainHand
         val gun = GunRegistry.gunOf(held) ?: run { player.closeInventory(); return }
+        // 槽位已不被支持：空槽直接拒绝；还装着东西则允许卸下（不返还物品），
+        // 否则改过 addonSlots 的老枪会永久带着这份增益，且配件再也拿不回来。
         if (gun.addonSlots.none { it.equals(addonSlot, true) }) {
-            menuActionBar(player, "<#E08A98>此枪不支持该配件槽")
+            val stale = AddonManager.readAddons(held)[addonSlot]
+            if (stale == null) {
+                menuActionBar(player, "<#E08A98>此枪不支持该配件槽")
+                return
+            }
+            if (!AddonManager.uninstall(player, held, addonSlot)) {
+                menuActionBar(player, "<#E08A98>卸下失败，请联系管理员")
+                return
+            }
+            menuActionBar(player, "<#DFBD7C>已卸下不再支持的配件 ${stale.id}（未返还物品）")
+            GunHud.update(player)
+            rerender(player)
             return
         }
         val installed = AddonManager.readAddons(held)

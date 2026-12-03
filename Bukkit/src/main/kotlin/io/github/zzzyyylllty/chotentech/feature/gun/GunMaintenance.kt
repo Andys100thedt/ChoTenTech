@@ -142,6 +142,12 @@ object GunMaintenance {
             GunText.prompt(player, "<#DFBD7C>该枪械没有其它射击模式")
             return
         }
+        // 读条中（换弹 / 压弹 / 拉栓……）不许切模式：TimedActionRunner 会把当前读条当成
+        // 「被新动作顶掉」静默取消，玩家按一下 SHIFT+F 就把换弹动作吞了，还以为是自己手滑。
+        if (GunAction.isBusy(player)) {
+            GunText.prompt(player, "<#DFBD7C>正在${TimedActionRunner.snapshot(player)?.type?.label ?: "读条"}，无法切换射击模式")
+            return
+        }
         val state = GunInstance.readEnsured(held, gun) ?: return
         TimedActionRunner.start(
             player = player,
