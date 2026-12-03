@@ -296,11 +296,13 @@ object GunInstance {
 
     // ==================== ItemTag 读取小工具 ====================
 
+    // NBT 里的 "NaN" / "Infinity" 也会被 toDoubleOrNull 接受：NaN 耐久 / 热量会让所有比较恒为 false
+    // （永不损坏、永不过热），write() 的回读校验也会因 NaN != NaN 永远失败。一律按缺省处理。
     private fun ItemTag.dbl(key: String, def: Double): Double =
-        this[key]?.asString()?.trim()?.toDoubleOrNull() ?: def
+        this[key]?.asString()?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: def
 
     private fun ItemTag.int(key: String, def: Int): Int =
-        this[key]?.asString()?.trim()?.toDoubleOrNull()?.toInt() ?: def
+        this[key]?.asString()?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt() ?: def
 
     private fun ItemTag.str(key: String, def: String): String =
         this[key]?.asString() ?: def

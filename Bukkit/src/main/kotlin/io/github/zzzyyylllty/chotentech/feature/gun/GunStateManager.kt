@@ -318,6 +318,10 @@ object GunStateManager {
     }
 
     private fun tickPlayer(player: Player, updateHud: Boolean) {
+        // 死亡界面期间不建会话：死亡事件刚清过状态，这里要是继续跑，
+        // 保留背包时会在「死着」的时候把出枪读条走完（还扣体力），复活后就能直接开火。
+        // 复活后的第一 tick 重新按「首次持枪」走出枪。
+        if (player.isDead) return
         val held = player.inventory.itemInMainHand
         val gun = GunRegistry.gunOf(held)
         // 本 tick 唯一一次枪械 NBT 解析
@@ -386,7 +390,9 @@ object GunStateManager {
         } else if (!state.drawing && !state.drawApplied && frame != null) {
             // 首次持枪（上线 / 登录 / 物品被插件直接塞到手上）也要走一遍出枪读条，
             // 否则「出枪时间」只在切栏时生效，登录后可以立刻开火。
-            if (GunAim.beginDraw(player, frame.gun)) {
+            // 不在这里提示：体力不足时本分支每 tick 都会重试，提示交给开火 / 瞄准 / 切栏入口
+            // （以前 1.5 秒一条「体力不足」副标题，持枪回不了体力时会一直刷屏、盖掉别的标题）。
+            if (GunAim.beginDraw(player, frame.gun, notify = false)) {
                 state.drawApplied = true
             }
         }

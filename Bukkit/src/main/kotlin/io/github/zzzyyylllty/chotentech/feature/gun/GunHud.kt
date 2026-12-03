@@ -37,9 +37,12 @@ object GunHud {
      * 立即刷新一次（读条 / 菜单等外部改动之后调用）：会重新读一次物品 NBT。
      */
     fun update(player: Player) {
-        val snapshot = GunStateManager.heldGunSnapshot(player) ?: return
-        val held = snapshot.item
-        val gun = snapshot.gun
+        // 必须读**当前**主手，不能用 tick 快照里的物品：`setItemInMainHand` 会换一份新的 NMS 物品，
+        // 快照手里那个镜像就脱钩了。读条结算 / 菜单改完写回后立刻刷新，读到的还是改之前的弹数，
+        // 要等下一个 HUD 周期才对上（「换完弹 HUD 还显示 0 发」）。
+        if (GunStateManager.heldGunSnapshot(player) == null) return
+        val held = player.inventory.itemInMainHand
+        val gun = GunRegistry.gunOf(held) ?: return
         val effective = AddonManager.effectiveAttributes(gun, held)
         val state = GunInstance.readEnsured(held, gun, effective) ?: return
         render(player, held, gun, state, effective.durability)

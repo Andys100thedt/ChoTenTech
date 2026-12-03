@@ -147,6 +147,9 @@ object GunModel {
         try {
             val item = player.inventory.itemInMainHand
             if (item.type.isAir) return
+            // 主手已经不是枪（枪被拖走后 tick 里自动退出瞄准会走到这里）：
+            // 别把 general 模型写到别的 Sertraline 物品上，也别记一个不属于任何枪的已应用状态
+            if (GunRegistry.gunOf(item) == null) return
             // 记下已应用状态：下一 tick 的 [tick] 不会再重复写一次同样的模型
             PlayerGunSessions.peek(player)?.appliedModel = state
             if (!applyModelTo(item, state)) return
@@ -162,6 +165,9 @@ object GunModel {
             if (item.type.isAir) return false
             val models = readModels(item) ?: return false
             val raw = pickModel(models, state) ?: return false
+            // 回退后实际是同一个模型（例如没配 shoot / draw，回退到 general）就不改物品：
+            // 否则全自动每发都会「shoot → general」重写两次主手，白发整物品同步包。
+            if (isCurrentModel(item, raw)) return false
             writeModel(item, raw)
         } catch (_: Exception) {
             false
@@ -292,6 +298,25 @@ object GunModel {
         }
         item.itemMeta = meta
         return true
+    }
+
+    /** 物品上现在挂着的是否已经是 [raw] 这个模型（判断不了时返回 false，照常写）。 */
+    private fun isCurrentModel(item: ItemStack, raw: String): Boolean = try {
+        val meta = item.itemMeta
+        if (meta == null) {
+            false
+        } else {
+            val numeric = raw.toIntOrNull()
+            if (numeric != null) {
+                @Suppress("DEPRECATION")
+                meta.hasCustomModelData() && meta.customModelData == numeric && !meta.hasItemModel()
+            } else {
+                val key = NamespacedKey.fromString(raw.lowercase())
+                key != null && meta.hasItemModel() && meta.itemModel == key && !meta.hasCustomModelData()
+            }
+        }
+    } catch (_: Throwable) {
+        false
     }
 
     /** 调试：当前状态名。 */

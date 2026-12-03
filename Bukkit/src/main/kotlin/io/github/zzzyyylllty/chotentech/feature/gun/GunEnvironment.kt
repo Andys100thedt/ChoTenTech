@@ -209,7 +209,9 @@ object GunEnvironment {
         if (adj.isNeutral) return gun
         return gun.copy(
             heatPerShot = adj.value("heatPerShot", gun.heatPerShot).coerceAtLeast(0.0),
-            heatCoolPerTick = adj.value("heatCoolPerTick", gun.heatCoolPerTick).coerceAtLeast(0.0),
+            // 散热至少保留原值的 10%：环境把散热压到 0 会让触顶的枪在该环境里永久锁定
+            heatCoolPerTick = adj.value("heatCoolPerTick", gun.heatCoolPerTick)
+                .coerceAtLeast(gun.heatCoolPerTick * 0.1),
             jamChance = adj.value("jamChance", gun.jamChance).coerceIn(0.0, 100.0),
         )
     }
@@ -225,10 +227,17 @@ object GunEnvironment {
      *
      * 用眼睛位置而不是 `player.isInWater`（只要身体沾水就为 true，站着浅水也会命中），
      * 这样「水深不过腰」不会触发必卡壳。
+     *
+     * 眼睛所在方块是含水方块（含水台阶 / 楼梯 / 栅栏等）或海草、海带这类「本身就是水」的方块时
+     * 同样算浸没：以前只认 `WATER` / `BUBBLE_COLUMN`，在海带丛或含水方块里潜水永远不会打湿。
      */
-    fun isFullySubmerged(player: Player): Boolean = when (player.eyeLocation.block.type) {
-        Material.WATER, Material.BUBBLE_COLUMN -> true
-        else -> false
+    fun isFullySubmerged(player: Player): Boolean {
+        val block = player.eyeLocation.block
+        return when (block.type) {
+            Material.WATER, Material.BUBBLE_COLUMN,
+            Material.KELP, Material.KELP_PLANT, Material.SEAGRASS, Material.TALL_SEAGRASS -> true
+            else -> (block.blockData as? org.bukkit.block.data.Waterlogged)?.isWaterlogged == true
+        }
     }
 
     /**

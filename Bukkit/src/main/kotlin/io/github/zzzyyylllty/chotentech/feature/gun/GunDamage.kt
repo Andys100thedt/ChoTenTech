@@ -208,6 +208,26 @@ object GunDamage {
         if (source.hasMetadata(HIT_METADATA)) event.isCancelled = true
     }
 
+    /**
+     * 子弹不能被盾牌格挡。
+     *
+     * `target.damage(amount, player)` 走原版玩家攻击路径，举盾的玩家会把整发子弹挡掉
+     * （正面 100% 减伤）。命中期间受害者带着 [HIT_METADATA]，据此把格挡减伤清零；
+     * 枪托近战（[MELEE_METADATA]）是真正的近战，盾牌照常生效。
+     */
+    @Suppress("DEPRECATION")
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    fun onShieldBlock(event: EntityDamageByEntityEvent) {
+        val target = event.entity
+        if (!target.hasMetadata(HIT_METADATA) || target.hasMetadata(MELEE_METADATA)) return
+        val blocking = EntityDamageEvent.DamageModifier.BLOCKING
+        try {
+            if (event.isApplicable(blocking) && event.getDamage(blocking) != 0.0) event.setDamage(blocking, 0.0)
+        } catch (_: Exception) {
+            // 新版服务端可能不再提供该修饰符：没有格挡项就没有可清的
+        }
+    }
+
     // ==================== 原版护甲抑制 ====================
 
     /**
@@ -224,10 +244,13 @@ object GunDamage {
                 val instance = target.getAttribute(attribute) ?: continue
                 // 已经挂过（嵌套伤害 / 同 tick 霰弹）就不要重复叠加
                 if (instance.modifiers.any { it.key == key }) continue
+                // 用「最终值 ×(1 + -1) = 0」而不是「加上 -当前值」：护甲属性会被夹到上限（30 / 20），
+                // 穿着超上限的装备时 `instance.value` 是夹取后的值，减掉它后未夹取的原始和仍 > 0，
+                // 原版护甲没有被完全清零。MULTIPLY_SCALAR_1 在所有加法之后作用，结果恒为 0。
                 val modifier = org.bukkit.attribute.AttributeModifier(
                     key,
-                    -instance.value,
-                    org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER,
+                    -1.0,
+                    org.bukkit.attribute.AttributeModifier.Operation.MULTIPLY_SCALAR_1,
                 )
                 instance.addModifier(modifier)
                 applied += attribute to modifier
@@ -358,7 +381,9 @@ object GunDamage {
                 "[Gun] 命中结算被丢弃：伤害=$damage（原始=$raw，" +
                     "护甲减伤=${mitigation.damage}，替换防御=${GunSettings.armor.replacesAttributeDefense}）"
             }
-            return false
+            // 护甲把伤害完全吃掉（漏伤 / 击穿后剩余比例配置为 0）时，子弹同样被挡在目标身上，
+            // 不能当成「未命中」继续带着原伤害飞向身后的人。
+            return stoppedByArmor
         }
 
         val plugin = try {

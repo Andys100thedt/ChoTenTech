@@ -225,10 +225,12 @@ object GunBallistics {
         if (bullet.traveled >= maxRange) return true
 
         // 1) 重力 + 阻力
+        // `ballistics.drag` 读配置时没有夹取：> 1 会让子弹越飞越快、< 0 会每 tick 反向。
+        val drag = cfg.drag.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 1.0
         bullet.velocity = Vector(
-            bullet.velocity.x * cfg.drag,
-            bullet.velocity.y * cfg.drag - cfg.gravity,
-            bullet.velocity.z * cfg.drag,
+            bullet.velocity.x * drag,
+            bullet.velocity.y * drag - cfg.gravity,
+            bullet.velocity.z * drag,
         )
 
         val speed = bullet.velocity.length()
@@ -251,10 +253,10 @@ object GunBallistics {
         // 以前把这一 tick 的位移再切成最多 maxSubSteps 个子步、每个子步各做一次 rayTraceBlocks。
         // 但 `rayTraceBlocks` 本身就是逐体素推进的，子步只会把同一段射线重复走几遍
         // （子弹上限 400 发 × 8 子步 = 3200 次/ tick），实体顺序也已经由第 2 步一次排好。
-        // 终点落在未加载区块时直接回收：射线穿过未加载区块会触发主线程同步加载，卡服。
-        val endX = kotlin.math.floor(start.x + dir.x * tickLength).toInt() shr 4
-        val endZ = kotlin.math.floor(start.z + dir.z * tickLength).toInt() shr 4
-        if (!isChunkLoaded(world, endX, endZ)) return true
+        // 路径经过未加载区块时直接回收：射线穿过未加载区块会触发主线程同步加载，卡服。
+        // 以前只查终点所在区块，但高速弹一 tick 能飞 40+ 格（跨 2~3 个区块），
+        // 中间那个未加载区块照样会被 rayTraceBlocks 同步加载。
+        if (!pathChunksLoaded(world, startVec, dir, tickLength)) return true
         val hit = try {
             world.rayTraceBlocks(start, dir, tickLength, FluidCollisionMode.NEVER, true)
         } catch (_: Exception) {
@@ -327,6 +329,44 @@ object GunBallistics {
         // 5) 曳光（每 tick 1 个）
         spawnTracer(world, bullet.pos)
         return false
+    }
+
+    /**
+     * 线段 [origin] → [origin] + [dir] * [len] 在 XZ 平面上经过的区块是否全部已加载。
+     *
+     * 按区块网格做 2D DDA 逐格遍历（斜穿区块角也不会漏），一 tick 最多几个区块，开销可忽略。
+     */
+    private fun pathChunksLoaded(world: World, origin: Vector, dir: Vector, len: Double): Boolean {
+        val endX = origin.x + dir.x * len
+        val endZ = origin.z + dir.z * len
+        var cx = kotlin.math.floor(origin.x).toInt() shr 4
+        var cz = kotlin.math.floor(origin.z).toInt() shr 4
+        val targetX = kotlin.math.floor(endX).toInt() shr 4
+        val targetZ = kotlin.math.floor(endZ).toInt() shr 4
+        if (!isChunkLoaded(world, cx, cz)) return false
+        val stepX = if (dir.x > 0.0) 1 else -1
+        val stepZ = if (dir.z > 0.0) 1 else -1
+        val deltaX = if (abs(dir.x) < 1e-12) Double.POSITIVE_INFINITY else 16.0 / abs(dir.x)
+        val deltaZ = if (abs(dir.z) < 1e-12) Double.POSITIVE_INFINITY else 16.0 / abs(dir.z)
+        val nextBoundX = (if (stepX > 0) cx + 1 else cx) * 16.0
+        val nextBoundZ = (if (stepZ > 0) cz + 1 else cz) * 16.0
+        var tMaxX = if (deltaX.isInfinite()) Double.POSITIVE_INFINITY else (nextBoundX - origin.x) / dir.x
+        var tMaxZ = if (deltaZ.isInfinite()) Double.POSITIVE_INFINITY else (nextBoundZ - origin.z) / dir.z
+        // 防御性上限：正常一 tick 只跨几个区块
+        var guard = 64
+        while ((cx != targetX || cz != targetZ) && guard-- > 0) {
+            if (tMaxX < tMaxZ) {
+                if (tMaxX > len) break
+                cx += stepX
+                tMaxX += deltaX
+            } else {
+                if (tMaxZ > len) break
+                cz += stepZ
+                tMaxZ += deltaZ
+            }
+            if (!isChunkLoaded(world, cx, cz)) return false
+        }
+        return isChunkLoaded(world, targetX, targetZ)
     }
 
     /**

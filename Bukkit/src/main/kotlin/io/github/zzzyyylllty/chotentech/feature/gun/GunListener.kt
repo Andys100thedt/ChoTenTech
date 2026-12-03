@@ -8,10 +8,12 @@ import org.bukkit.entity.AbstractArrow
 import org.bukkit.entity.Player
 import org.bukkit.event.block.Action
 import org.bukkit.event.entity.EntityDamageByEntityEvent
+import org.bukkit.event.entity.EntityPickupItemEvent
 import org.bukkit.event.entity.EntityShootBowEvent
 import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.entity.ProjectileLaunchEvent
 import org.bukkit.event.inventory.InventoryOpenEvent
+import org.bukkit.event.inventory.InventoryPickupItemEvent
 import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerDropItemEvent
 import org.bukkit.event.player.PlayerInteractEvent
@@ -112,6 +114,9 @@ object GunListener {
             Action.LEFT_CLICK_AIR, Action.LEFT_CLICK_BLOCK -> {
                 // 拦住原版「左键打方块/挥空」的交互，然后开火
                 event.isCancelled = true
+                // 按 Q 换弹时客户端会补一个挥臂包，服务端会把它当成 LEFT_CLICK_AIR：
+                // 不过滤的话，Q 换弹会在读条起来之前先白打一枪。
+                if (event.action == Action.LEFT_CLICK_AIR && isDropSwing(player)) return
                 GunShoot.onTrigger(player, held)
             }
 
@@ -124,6 +129,9 @@ object GunListener {
                 if (state.jam >= 2) {
                     sendActionBar(player, "<#E08A98>严重故障，需要排障 <#A9B4C3>| <#EFDF8F>按 F 打开菜单")
                 } else if (state.jam == 1) {
+                    // 按住右键时客户端每 4 tick 重发一次使用包：已经在拉栓就别重起读条，
+                    // 否则新读条会把旧的顶掉，拉栓时间 > 0.2 秒的枪按住右键永远拉不完。
+                    if (GunAction.snapshot(player)?.type == GunAction.ActionType.BOLT) return
                     GunAction.bolt(player, held)
                 } else if (state.durability <= 0.0) {
                     // 损坏状态不提供拉栓 / 瞄准，提示近战（实际挥击由 onBrokenGunMelee 结算）
@@ -288,6 +296,8 @@ object GunListener {
         val droppedInstance = GunInstance.read(dropped)?.instanceId.orEmpty()
         if (!isMainHandGun(player, gun, droppedInstance)) return
         event.isCancelled = true
+        // 记下这次 Q：紧跟着的挥臂包（LEFT_CLICK_AIR）不算开火，见 [isDropSwing]
+        PlayerGunSessions.of(player).lastDropReloadTick = currentTick()
         val sneaking = player.isSneaking
         submit(delay = 1, async = false) {
             if (!player.isOnline) return@submit
@@ -299,6 +309,9 @@ object GunListener {
             }
             // 放回来的必须还是被丢的那一把（实例一致），否则不替别的枪换弹
             if (droppedInstance.isNotEmpty() && GunInstance.read(held)?.instanceId != droppedInstance) return@submit
+            // 已经在换弹：连按 / 键位抖动的 Q 不再重起读条（新读条会顶掉旧的，进度清零）
+            val running = GunAction.snapshot(player)?.type
+            if (running == GunAction.ActionType.RELOAD || running == GunAction.ActionType.RELOAD_FAST) return@submit
             devLog("[Gun] drop → ${if (sneaking) "快速换弹" else "标准换弹"} (${gun.id})")
             if (sneaking) {
                 GunAction.reloadFast(player, held)
@@ -327,6 +340,20 @@ object GunListener {
         val identity = GunStateManager.heldIdentity(player) ?: return false
         if (droppedInstance.isEmpty()) return identity.gunId == gun.id && identity.instanceId.isEmpty()
         return identity.instanceId == droppedInstance
+    }
+
+    /** 当前 tick（主线程）；取不到时退回墙钟换算，只用于「同一 / 相邻 tick」判断。 */
+    private fun currentTick(): Long = try {
+        org.bukkit.Bukkit.getCurrentTick().toLong()
+    } catch (_: Throwable) {
+        System.currentTimeMillis() / 50L
+    }
+
+    /** 这次 LEFT_CLICK_AIR 是否只是「Q 换弹」补发的挥臂（同一 / 下一 tick 内）。 */
+    private fun isDropSwing(player: Player): Boolean {
+        val at = PlayerGunSessions.peek(player)?.lastDropReloadTick ?: return false
+        if (at < 0L) return false
+        return currentTick() - at in 0L..1L
     }
 
     /** 事件里被丢出去的那个物品（`PlayerDropItemEvent#getItem` 可能抛错，统一兜一层）。 */
@@ -447,6 +474,29 @@ object GunListener {
         if (last != null && now - last < PICKUP_NOTICE_INTERVAL * 50L) return
         pickupNoticeTick[player.uniqueId] = now
         sendActionBar(player, "<#E08A98>弹匣刚被丢弃，无法拾取")
+    }
+
+    /** 冷却期内的弹匣也不许被狐狸、村民等非玩家实体捡走（玩家走 [onPickupItem]）。 */
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    fun onEntityPickupItem(event: EntityPickupItemEvent) {
+        if (event.entity is Player) return
+        if (isLockedMag(event.item)) event.isCancelled = true
+    }
+
+    /** 冷却期内的弹匣也不许被漏斗 / 漏斗矿车吸走。 */
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    fun onInventoryPickupItem(event: InventoryPickupItemEvent) {
+        if (isLockedMag(event.item)) event.isCancelled = true
+    }
+
+    private fun isLockedMag(dropped: org.bukkit.entity.Item): Boolean {
+        val stack = try {
+            dropped.itemStack
+        } catch (_: Exception) {
+            return false
+        }
+        if (GunRegistry.magOf(stack) == null) return false
+        return MagazineCore.isPickupLocked(stack, System.currentTimeMillis(), GunSettings.magazine.pickupLockTicks)
     }
 
     /** 清空拾取提示节流缓存（关服 / 卸载插件时调用）。 */

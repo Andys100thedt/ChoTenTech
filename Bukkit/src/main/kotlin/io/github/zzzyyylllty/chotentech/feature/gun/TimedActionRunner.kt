@@ -25,7 +25,9 @@ import kotlin.math.roundToInt
  * 所以计时器**收敛成唯一一份**：
  *
  * - [actions] 以玩家 UUID 为键，**天然只有一个**；
- * - 新动作进来先 [cancel] 旧动作，且旧动作**不结算**（`onFinish` 不会被调用）；
+ * - 已有会改物品的动作在跑时，新动作**直接拒绝**（以前无条件顶掉旧动作：换弹读到一半
+ *   点了菜单按钮或误触别的键，进度就被清零）；只有只读的检视类动作（[PREEMPTIBLE]）
+ *   可以被新动作 [cancel] 顶掉，被顶掉的旧动作**不结算**（`onAbort` 会被调用）；
  * - 中断条件（移动超距离 / 换主手槽位 / 换物品 / 死亡 / 打开别的 GUI）一律不结算，
  *   但会回调 `onAbort`，让对话框 / 批量链知道「这一步结束了」并刷新。
  */
@@ -44,6 +46,9 @@ object TimedActionRunner {
 
     /** 关菜单时豁免「刚起读条」的 tick 数（见 [cancelUnlessJustStarted]）。 */
     const val MENU_CLOSE_GRACE_TICKS = 3
+
+    /** 可以被新动作顶掉的动作：只读、不改物品，中途放弃没有任何损失。 */
+    private val PREEMPTIBLE = setOf(ActionType.INSPECT_CHAMBER, ActionType.INSPECT_MAG)
 
     /** 进行中的动作（uuid → 动作），同一玩家最多一个。 */
     private val actions = ConcurrentHashMap<UUID, ActiveAction>()
@@ -103,8 +108,10 @@ object TimedActionRunner {
      * @param type 动作种类（ActionBar / HUD 文案用）
      * @param reject 开跑前的前置校验：返回非空字符串表示「拒绝执行」，此时只发提示、不读条
      * @param fromMenu 是否由箱子菜单按钮发起（见 [cancelUnlessJustStarted]）
-     * @param onAbort 被**中断**（移动 / 换物品 / 死亡 / GUI）时回调一次；被新动作顶掉或 [cancel] 时不回调
-     * @return 是否真的起了读条（被 [reject] 拒绝或玩家离线时为 false，此时两个回调都不会被调用）
+     * @param onAbort 没有正常结算时回调一次：被**中断**（移动 / 换物品 / 死亡 / GUI，带提示），
+     *   或被新动作顶掉 / [cancel] 静默取消（不带提示）；[cancelAll] 关服时不回调
+     * @return 是否真的起了读条（已有不可顶掉的动作、被 [reject] 拒绝或玩家离线时为 false，
+     *   此时两个回调都不会被调用）
      */
     fun start(
         player: Player,
@@ -116,7 +123,13 @@ object TimedActionRunner {
         fromMenu: Boolean = false,
         onAbort: (() -> Unit)? = null,
     ): Boolean {
-        // 新动作打断旧动作，旧动作不结算
+        actions[player.uniqueId]?.let { running ->
+            if (running.type !in PREEMPTIBLE) {
+                GunText.prompt(player, "<#E08A98>正在${running.type.label}，请等它完成")
+                return false
+            }
+        }
+        // 只读的检视动作可以被顶掉，旧动作不结算
         cancel(player)
         GunShoot.resetTrigger(player)
         if (!player.isOnline) return false
@@ -126,7 +139,8 @@ object TimedActionRunner {
             return false
         }
 
-        val totalTicks = (seconds * 20.0).roundToInt().coerceAtLeast(1)
+        // NaN 会让 roundToInt 直接抛异常（配置写坏时整个按键回调炸掉），按最短 1 tick 处理
+        val totalTicks = if (seconds.isNaN()) 1 else (seconds * 20.0).roundToInt().coerceAtLeast(1)
         val startItem = player.inventory.itemInMainHand
         val action = ActiveAction(
             type = type,

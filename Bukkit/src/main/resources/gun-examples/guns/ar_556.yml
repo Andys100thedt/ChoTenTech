@@ -31,8 +31,7 @@ ar_556_rifle:
       bolt: 1.0
       inspectChamber: 1.5
       inspectMag: 3.5
-      insertAmmo: 0.9
-      removeAmmo: 0.6
+      insertMag: 1.6
       fix: 4
       fireMode: 0.2
       draw: 0.8
@@ -76,6 +75,8 @@ mag_ar_556_30:
     ammoInspectionAccuracy: 0
     ammoInspectionTime: 2
     allowFastReload: 1
+    insertAmmo: 0.9
+    removeAmmo: 0.6
 
 mag_ar_556_60:
   itemdef:
@@ -92,6 +93,8 @@ mag_ar_556_60:
     ammoInspectionAccuracy: 1
     ammoInspectionTime: 3
     allowFastReload: 0
+    insertAmmo: 0.9
+    removeAmmo: 0.6
 
 ammo_556_fmj:
   itemdef:

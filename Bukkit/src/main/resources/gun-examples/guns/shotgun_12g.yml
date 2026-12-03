@@ -29,8 +29,7 @@ sg_12_pump:
       bolt: 1.1
       inspectChamber: 1.5
       inspectMag: 3.0
-      insertAmmo: 1.4
-      removeAmmo: 0.9
+      insertMag: 1.9
       fix: 4
       fireMode: 0.2
       draw: 0.9
@@ -69,6 +68,8 @@ mag_sg_12_tube:
     ammoInspectionAccuracy: 1
     ammoInspectionTime: 1.5
     allowFastReload: 0
+    insertAmmo: 1.4
+    removeAmmo: 0.9
 
 ammo_12g_buck:
   itemdef:

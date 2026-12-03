@@ -339,7 +339,6 @@ object GunHeatTracker {
         val cool = GunEnvironment.applyGun(session.environment(player), gun.copy(heatCoolPerTick = baseCool)).heatCoolPerTick
         if (cool <= 0.0) return
 
-        val tierBefore = GunSettings.heatTier(current, capacity)
         val next = (current - cool).coerceAtLeast(0.0)
         // 还没落盘，persisted 保持不变。
         val persistedBefore = if (trusted) mirror!!.persisted else storedState.heat
@@ -354,8 +353,12 @@ object GunHeatTracker {
         applyHeatSnapshot(player, session, state, next, capacity)
 
         if (frame.busy) return
+        // 与「NBT 里现在的值」比，而不是与上一 tick 的镜像比：最小落盘间隔挡掉的那次跨整数 / 跨档位
+        // 下一 tick 就不再「跨」了（floor 相同），以前要一直拖到下一个整数才落盘，
+        // 读条期间累积的冷却也同理 —— NBT / 档位持续落后一整格。
+        val persistedTier = GunSettings.heatTier(persistedBefore, capacity)
         if (!heatNeedsPersist(
-                current, next, tierBefore, GunSettings.heatTier(next, capacity),
+                persistedBefore, next, persistedTier, GunSettings.heatTier(next, capacity),
                 sincePersist, heatPersistInterval(cool),
             )
         ) {

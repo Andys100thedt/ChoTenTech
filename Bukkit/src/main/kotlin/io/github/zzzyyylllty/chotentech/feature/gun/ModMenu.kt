@@ -63,7 +63,7 @@ object ModMenu {
                     listOf(
                         "<#A9B4C3>这把枪已不支持该配件槽",
                         "<#6E7A8C>属性计算已忽略该配件",
-                        "<#DFBD7C>点击卸下（不返还物品）",
+                        if (addon != null) "<#DFBD7C>点击卸下（返还背包）" else "<#DFBD7C>点击卸下（定义已不存在，不返还物品）",
                     ),
                 )
                 gun.addonSlots.none { it.equals(slot, true) } -> menuItem(
@@ -97,7 +97,7 @@ object ModMenu {
         val addonSlot = SLOT_POSITIONS.entries.firstOrNull { it.value == slot }?.key ?: return
         val held = player.inventory.itemInMainHand
         val gun = GunRegistry.gunOf(held) ?: run { player.closeInventory(); return }
-        // 槽位已不被支持：空槽直接拒绝；还装着东西则允许卸下（不返还物品），
+        // 槽位已不被支持：空槽直接拒绝；还装着东西则允许卸下（定义仍在时返还物品），
         // 否则改过 addonSlots 的老枪会永久带着这份增益，且配件再也拿不回来。
         if (gun.addonSlots.none { it.equals(addonSlot, true) }) {
             val stale = AddonManager.readAddons(held)[addonSlot]
@@ -105,11 +105,37 @@ object ModMenu {
                 menuActionBar(player, "<#E08A98>此枪不支持该配件槽")
                 return
             }
+            // 配件定义还在（只是这把枪的 addonSlots 被改掉了）：配件本身是合法物品，必须返还，
+            // 以前一律「不返还」等于改一次枪械配置就吞掉玩家身上所有该槽位的配件。
+            // 返还物在卸下之前构建；构建失败时中止，不动 NBT。
+            val definition = GunRegistry.addon(stale.id)
+            val returnItem = if (definition == null) null else try {
+                AddonItems.build(definition.id, player, stale.level)
+            } catch (_: Exception) {
+                null
+            }
+            if (definition != null && returnItem == null) {
+                menuActionBar(player, "<#E08A98>返还配件构建失败，已中止卸下")
+                return
+            }
             if (!AddonManager.uninstall(player, held, addonSlot)) {
                 menuActionBar(player, "<#E08A98>卸下失败，请联系管理员")
                 return
             }
-            menuActionBar(player, "<#DFBD7C>已卸下不再支持的配件 ${stale.id}（未返还物品）")
+            if (returnItem != null) {
+                if (!giveBack(player, returnItem)) {
+                    // 交付异常：恢复旧配件，避免物品凭空消失
+                    if (AddonManager.writeAddons(held, AddonManager.readAddons(held).apply { this[addonSlot] = stale })) {
+                        try { player.inventory.setItemInMainHand(held) } catch (_: Exception) { }
+                    }
+                    menuActionBar(player, "<#E08A98>配件返还失败，已恢复原状")
+                    rerender(player)
+                    return
+                }
+                menuActionBar(player, "<#DFBD7C>已卸下不再支持的配件 ${stale.id}，已返还背包")
+            } else {
+                menuActionBar(player, "<#DFBD7C>已卸下不再支持的配件 ${stale.id}（定义已不存在，未返还物品）")
+            }
             GunHud.update(player)
             rerender(player)
             return

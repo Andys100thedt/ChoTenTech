@@ -4,6 +4,7 @@ import io.github.zzzyyylllty.chotentech.feature.gun.GunAction.ActionType
 import io.github.zzzyyylllty.chotentech.feature.gun.GunActionConstants.JAM_SEVERE
 import io.github.zzzyyylllty.chotentech.feature.gun.GunInventoryUtil.HandBack
 import io.github.zzzyyylllty.chotentech.util.devLog
+import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 
@@ -50,6 +51,8 @@ object ReloadService {
      * 贪心排序下「有没有子弹」必须先于「在不在快捷栏」，否则这条优先级只在同为空/满时才生效。
      *
      * 叠堆弹匣（amount != 1）不作为候选：换弹会把整堆当成一只删掉（吞物）。
+     * 内含无效 / 口径不符弹药的弹匣也不作为候选：结算时 [performReload] 必定拒绝它，
+     * 以前它照样参与排序 —— 只要它排第一（比如在快捷栏），背包里其它好弹匣永远轮不到，Q 永远失败。
      * 这里是扫描路径（菜单开着时每 10 tick 跑一遍），身份只读、绝不写盘。
      */
     fun findReloadCandidate(player: Player, gun: GunData): MagCandidate? {
@@ -66,13 +69,42 @@ object ReloadService {
                 instanceId = MagazineCore.instanceIdOrNull(item).orEmpty(),
                 ammoSnapshot = ammoSnapshot,
             )
-        }.filter { it.ammoCount > 0 }.toList()
+        }.filter { it.ammoCount > 0 && ammoValidFor(gun, it.ammoSnapshot) }.toList()
         return candidates.sortedWith(
             compareByDescending<MagCandidate> { it.slot < 9 }
                 .thenByDescending { it.ammoCount }
                 .thenByDescending { it.mag.machineEfficiency }
                 .thenBy { it.slot }
         ).firstOrNull()
+    }
+
+    /** 弹匣里的每一发都已注册且与枪口径一致（与 [performReload] 的结算校验同源）。 */
+    private fun ammoValidFor(gun: GunData, ammo: List<String>): Boolean = ammo.all { ammoId ->
+        val data = GunRegistry.ammo(ammoId)
+        data != null && data.caliber.equals(gun.caliber, ignoreCase = true)
+    }
+
+    /**
+     * 去掉配置已被删除的弹种（旧版子弹）：它们造不出物品、也打不出去，按「空」处理。
+     *
+     * 以前卸匣 / 换弹遇到这种子弹会整体取消，这把枪就永远卡着那只旧弹匣。
+     * 只丢「注册表里查不到」的弹种；已注册但物品构建失败的仍按失败处理，避免误吞。
+     *
+     * @return 保留的弹种列表 与 丢弃的发数
+     */
+    private fun dropObsoleteAmmo(ammo: List<String>): Pair<List<String>, Int> {
+        val kept = ammo.filter { GunRegistry.ammo(it) != null }
+        return kept to (ammo.size - kept.size)
+    }
+
+    /** 走聊天栏而不是副标题：副标题会被紧随其后的「换弹完成 / 已卸下」顶掉。 */
+    private fun obsoleteNotice(player: Player, count: Int) {
+        if (count <= 0) return
+        try {
+            player.sendMessage(mmUtil.deserialize("<#DFBD7C>匣内 <#EFDF8F>$count</#EFDF8F><#DFBD7C> 发子弹的配置已失效，已按空处理"))
+        } catch (e: Exception) {
+            devLog { "[Gun] 发送提示失败: ${e.message}" }
+        }
     }
 
     /**
@@ -85,15 +117,24 @@ object ReloadService {
         val calibers = HashSet<String>()
         var stackedMatching = false
         var emptyMatching = false
+        var invalidMatching = false
         for ((_, item) in GunInventoryUtil.storageStacks(player)) {
             val mag = GunRegistry.magOf(item) ?: continue
             calibers += mag.caliber
             if (!mag.caliber.equals(gun.caliber, ignoreCase = true)) continue
-            if (item.amount != 1) stackedMatching = true
-            // 与 [findReloadCandidate] 一致：空弹匣不算候选
-            else if (MagazineCore.readAmmo(item).isEmpty()) emptyMatching = true
+            if (item.amount != 1) {
+                stackedMatching = true
+            } else {
+                // 与 [findReloadCandidate] 一致：空弹匣、内含无效弹药的弹匣都不算候选
+                val ammo = MagazineCore.readAmmo(item)
+                if (ammo.isEmpty()) emptyMatching = true
+                else if (!ammoValidFor(gun, ammo)) invalidMatching = true
+            }
         }
         if (stackedMatching) return GunInventoryUtil.STACKED_MAG_MESSAGE
+        if (invalidMatching) {
+            return "<#E08A98>背包里的 ${gun.caliber} 弹匣内含无效或口径不符的弹药 <#A9B4C3>| <#EFDF8F>先在弹匣菜单里退弹"
+        }
         if (emptyMatching) {
             return "<#E08A98>背包里的 ${gun.caliber} 弹匣都是空的 <#A9B4C3>| <#EFDF8F>先压弹再换"
         }
@@ -105,9 +146,17 @@ object ReloadService {
 
     // ==================== 耗时 ====================
 
-    /** 换弹时长：`usage.reload * (基数 - 斜率*MEratio) * loadingSpeedFactor`（常量见 [GunActionConstants]）。 */
-    private fun reloadDuration(player: Player, gun: GunData, mag: MagData, fast: Boolean): Double {
-        val base = if (fast) gun.usage.reloadFast else gun.usage.reload
+    /**
+     * 换弹时长：`usage.reload * (基数 - 斜率*MEratio) * loadingSpeedFactor`（常量见 [GunActionConstants]）。
+     *
+     * 枪上没有弹匣时只有「插入」一步，基数改用 `usage.insertMag`（快速与否没有区别：没有旧匣可丢）。
+     */
+    private fun reloadDuration(player: Player, gun: GunData, mag: MagData, fast: Boolean, hasMag: Boolean): Double {
+        val base = when {
+            !hasMag -> gun.usage.insertMag
+            fast -> gun.usage.reloadFast
+            else -> gun.usage.reload
+        }
         val meFactor = GunActionConstants.RELOAD_ME_BASE - GunActionConstants.RELOAD_ME_SLOPE * meRatio(player, gun, mag)
         return base.coerceAtLeast(0.0) * meFactor * loadingSpeedFactor(mag)
     }
@@ -188,7 +237,7 @@ object ReloadService {
         }
         TimedActionRunner.start(
             player = player,
-            seconds = reloadDuration(player, gun, candidate.mag, fast),
+            seconds = reloadDuration(player, gun, candidate.mag, fast, hasMag = initialState.mag.isNotEmpty()),
             onFinish = { finish() },
             type = if (fast) ActionType.RELOAD_FAST else ActionType.RELOAD,
             reject = { reloadReject(player, gun) },
@@ -249,10 +298,7 @@ object ReloadService {
             GunText.prompt(player, "<#E08A98>弹匣内容已改变，换弹已取消")
             return
         }
-        if (currentAmmo.any { ammoId ->
-                val ammo = GunRegistry.ammo(ammoId)
-                ammo == null || !ammo.caliber.equals(gun.caliber, ignoreCase = true)
-            }) {
+        if (!ammoValidFor(gun, currentAmmo)) {
             GunText.prompt(player, "<#E08A98>弹匣内含无效或口径不匹配的弹药，换弹已取消")
             return
         }
@@ -270,7 +316,9 @@ object ReloadService {
         newAmmo.addAll(retainedAmmo)
 
         val emptyMag = newAmmo.isEmpty()
-        var chamber = if (state.chamber > 0) 1 else 0
+        // 与拉栓同一规则：chamber=1 却没有弹种属于损坏状态，按空膛处理。否则 GunInstance.write
+        // 会把它归一成空膛，下面的回读比较必然不等，这把枪就永远「枪械状态写入失败」换不了弹。
+        var chamber = if (state.chamber > 0 && !state.chamberAmmoId.isNullOrBlank()) 1 else 0
         var chamberAmmoId = state.chamberAmmoId.takeIf { chamber > 0 }
         if (!emptyMag && chamber == 0) {
             // 只有空膛才从新弹匣取一发；已有膛内弹时新弹匣必须完整保留。
@@ -286,7 +334,7 @@ object ReloadService {
         // 现在的降级路径：旧弹匣按「散装子弹」归还（先全部构建成功再提交），枪照常换上新弹匣。
         val oldMagMissing = oldMagId.isNotEmpty() && oldMag == null
         val oldCapacity = oldMag?.capacity?.coerceAtLeast(0) ?: 0
-        val oldAmmo = state.magAmmo.toList()
+        val (oldAmmo, oldObsolete) = dropObsoleteAmmo(state.magAmmo.toList())
         val looseRoundItems: List<ItemStack> = if (oldMagMissing) {
             val built = oldAmmo.map { GunInventoryUtil.buildAmmoItem(player, it) }
             if (built.any { it == null }) {
@@ -383,6 +431,7 @@ object ReloadService {
             }
         }
 
+        obsoleteNotice(player, oldObsolete)
         if (oldMagMissing) {
             GunText.prompt(
                 player,
@@ -429,7 +478,7 @@ object ReloadService {
         }
 
         val magId = state.mag
-        val ammo = state.magAmmo.toList()
+        val (ammo, obsolete) = dropObsoleteAmmo(state.magAmmo.toList())
         // 弹匣配置被删掉时弹匣物品造不出来：退化成「把匣里的子弹按散装归还」并清空弹匣，
         // 否则这把枪会永远卡着这个坏弹匣（换弹同样会被挡住）。
         val magMissing = GunRegistry.mag(magId) == null
@@ -463,6 +512,7 @@ object ReloadService {
             return
         }
 
+        obsoleteNotice(player, obsolete)
         if (magMissing) {
             for (round in looseRounds) {
                 if (GunInventoryUtil.giveBack(player, round) == HandBack.FAILED) {

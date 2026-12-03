@@ -28,7 +28,9 @@ import kotlin.math.abs
  * ```
  * `zoom = 2` 时分母为 0，此时发 `Infinity` —— 客户端理解这个值（与原版 `WeaponMechanics#getScope`
  * 的 `1.0 / (20.0 / level - 10.0)` 完全等价，`zoom = 4 → -0.2`，`zoom = 10 → -0.125`）。
- * 默认值 `0` 会被客户端当作「不缩放」。
+ * 原版这个字段就是 abilities 的 walkingSpeed（默认 `0.1` = Bukkit `walkSpeed / 2`）。
+ * **退出缩放必须写回这个值，不能写 0**：客户端遇到 0 会整段跳过移速项，
+ * 冲刺 / 速度药水的 FOV 变化从此消失，直到服务端下次自己发 Abilities 包。
  *
  * ### 两条写入路径
  * 1. [setZoom] / [refresh]：主动构造一个 Abilities 包发给客户端（立即生效）。
@@ -90,7 +92,7 @@ object GunZoom : PacketListener {
             val player = Bukkit.getPlayer(session.uuid) ?: continue
             session.zoom = 0.0
             session.lastSentFov = Float.NaN
-            send(player, 0f)
+            send(player, vanillaFovModifier(player))
         }
         registeredListener?.let {
             try {
@@ -130,16 +132,16 @@ object GunZoom : PacketListener {
         send(player, modifier)
     }
 
-    /** 退出缩放（把 `fovModifier` 写回 0 = 原版视野）。 */
+    /** 退出缩放（把 `fovModifier` 写回原版 walkingSpeed = 原版视野）。 */
     fun clear(player: Player) {
         val session = PlayerGunSessions.peek(player) ?: return
         val wasZooming = session.zoom > NO_ZOOM
         session.zoom = 0.0
         session.cachedSpeed = 0.0
         if (!wasZooming) return
-        // 退出必须强制发一次 0，不能被「值没变」的去重挡掉
+        // 退出必须强制发一次原版值，不能被「值没变」的去重挡掉
         session.lastSentFov = Float.NaN
-        send(player, 0f)
+        send(player, vanillaFovModifier(player))
         session.lastSentFov = Float.NaN
     }
 
@@ -176,6 +178,18 @@ object GunZoom : PacketListener {
         return modifierOf(speed, zoom)
     }
 
+    /**
+     * 原版 Abilities 包里的 walkingSpeed（= `fovModifier` 字段）。
+     *
+     * Bukkit 的 `getWalkSpeed()` / `getFlySpeed()` 返回的是 abilities 值的 **2 倍**
+     * （`CraftPlayer` 里 `walkingSpeed * 2`），直接写进包里会差一倍。
+     */
+    private fun vanillaFovModifier(player: Player): Float = try {
+        player.walkSpeed / 2f
+    } catch (_: Throwable) {
+        0.1f
+    }
+
     /** 纯算术：`zoom` → `fovModifier`。包线程只允许调这个。 */
     private fun modifierOf(movementSpeed: Double, zoom: Double): Float {
         val speed = if (movementSpeed > 1e-6) movementSpeed else 0.1
@@ -204,7 +218,9 @@ object GunZoom : PacketListener {
                 player.isFlying,
                 player.allowFlight,
                 player.gameMode == GameMode.CREATIVE,
-                player.flySpeed,
+                // 同上：Bukkit 的 flySpeed 是 abilities 值的 2 倍；原样发出去会让
+                // 创造 / 允许飞行的玩家瞄准一次后飞行速度翻倍（直到服务端自己再发 Abilities 包）。
+                player.flySpeed / 2f,
                 fovModifier,
             )
             PacketEvents.getAPI().playerManager.sendPacket(player, wrapper)

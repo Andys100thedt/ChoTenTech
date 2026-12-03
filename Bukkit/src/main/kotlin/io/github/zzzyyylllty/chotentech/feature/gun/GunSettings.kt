@@ -310,7 +310,9 @@ object GunSettings {
             val fallback = defaults[upper] ?: ArmorManager.ArmorMaterial(upper, 1.0, "IRON_INGOT", 0.0)
             ArmorManager.ArmorMaterial(
                 name = upper,
-                durabilityMult = dbl(config, "armor.materials.$raw.durability-mult", fallback.durabilityMult),
+                // 负的耐久倍率会让每次中弹反而「修复」护甲（ArmorManager 的损耗变成负数）
+                durabilityMult = dbl(config, "armor.materials.$raw.durability-mult", fallback.durabilityMult)
+                    .coerceAtLeast(0.0),
                 repairMaterial = str(config, "armor.materials.$raw.repair-material", fallback.repairMaterial),
                 levelBonus = dbl(config, "armor.materials.$raw.level-bonus", fallback.levelBonus),
             )
@@ -372,25 +374,28 @@ object GunSettings {
     private fun applyConfig(config: Configuration) {
         run {
             val d = GunSpreadSettings()
+            // 散布基数与各情境倍率都不允许为负：负的 k 会让散布恒为 0（被最终钳制吃掉），
+            // 两个负倍率相乘又会「负负得正」，结果完全不可预期。
             spread = GunSpreadSettings(
-                k = dbl(config, "spread.k", d.k),
-                barrelPerMeter = dbl(config, "spread.barrel-per-meter", d.barrelPerMeter),
-                moving = dbl(config, "spread.moving", d.moving),
-                air = dbl(config, "spread.air", d.air),
-                sneaking = dbl(config, "spread.sneaking", d.sneaking),
-                hurt = dbl(config, "spread.hurt", d.hurt),
-                ads = dbl(config, "spread.ads", d.ads),
+                k = dbl(config, "spread.k", d.k).coerceAtLeast(0.0),
+                barrelPerMeter = dbl(config, "spread.barrel-per-meter", d.barrelPerMeter).coerceAtLeast(0.0),
+                moving = dbl(config, "spread.moving", d.moving).coerceAtLeast(0.0),
+                air = dbl(config, "spread.air", d.air).coerceAtLeast(0.0),
+                sneaking = dbl(config, "spread.sneaking", d.sneaking).coerceAtLeast(0.0),
+                hurt = dbl(config, "spread.hurt", d.hurt).coerceAtLeast(0.0),
+                ads = dbl(config, "spread.ads", d.ads).coerceAtLeast(0.0),
             )
         }
         run {
             val d = GunRecoilSettings()
             recoil = GunRecoilSettings(
-                speed = dbl(config, "recoil.speed", d.speed),
-                damping = dbl(config, "recoil.damping", d.damping),
-                recovery = dbl(config, "recoil.recovery", d.recovery),
-                recoveryAds = dbl(config, "recoil.recovery-ads", d.recoveryAds),
-                maxAccumulation = dbl(config, "recoil.max-accumulation", d.maxAccumulation),
-                resetSeconds = dbl(config, "recoil.reset-seconds", d.resetSeconds),
+                // 负的 speed 会把后坐变成「往下压枪」；damping / recovery 在 GunRecoil 里另有 [0, 0.99] 钳制
+                speed = dbl(config, "recoil.speed", d.speed).coerceAtLeast(0.0),
+                damping = dbl(config, "recoil.damping", d.damping).coerceIn(0.0, 0.99),
+                recovery = dbl(config, "recoil.recovery", d.recovery).coerceIn(0.0, 0.99),
+                recoveryAds = dbl(config, "recoil.recovery-ads", d.recoveryAds).coerceIn(0.0, 0.99),
+                maxAccumulation = dbl(config, "recoil.max-accumulation", d.maxAccumulation).coerceAtLeast(0.0),
+                resetSeconds = dbl(config, "recoil.reset-seconds", d.resetSeconds).coerceAtLeast(0.0),
                 recoveryDelay = dbl(config, "recoil.recovery-delay", d.recoveryDelay).coerceAtLeast(0.0),
             )
         }
@@ -398,7 +403,8 @@ object GunSettings {
             val d = GunBallisticsSettings()
             ballistics = GunBallisticsSettings(
                 gravity = dbl(config, "ballistics.gravity", d.gravity).coerceIn(0.0, 0.2),
-                drag = dbl(config, "ballistics.drag", d.drag),
+                // drag 是每 tick 速度保留比例：> 1 会让子弹越飞越快，<= 0 会让子弹原地停住甚至倒飞
+                drag = dbl(config, "ballistics.drag", d.drag).coerceIn(0.0, 1.0),
                 subStep = dbl(config, "ballistics.sub-step", d.subStep).coerceAtLeast(0.05),
                 maxSubSteps = int(config, "ballistics.max-sub-steps", d.maxSubSteps).coerceAtLeast(1),
                 maxBullets = int(config, "ballistics.max-bullets", d.maxBullets).coerceAtLeast(1),
@@ -409,7 +415,7 @@ object GunSettings {
         run {
             val d = GunPenetrationSettings()
             penetration = GunPenetrationSettings(
-                thin = dbl(config, "penetration.thin", d.thin),
+                thin = dbl(config, "penetration.thin", d.thin).coerceAtLeast(0.0),
                 hardnessLimit = dbl(config, "penetration.hardness-limit", d.hardnessLimit),
                 speedLoss = dbl(config, "penetration.speed-loss", d.speedLoss).coerceIn(0.0, 1.0),
                 damageLoss = dbl(config, "penetration.damage-loss", d.damageLoss).coerceIn(0.0, 1.0),
@@ -450,7 +456,7 @@ object GunSettings {
                 coolPerTick = dbl(config, "heat.cool-per-tick", d.coolPerTick).let { raw ->
                     if (raw.isFinite() && raw > 0.0) raw else {
                         GunConfigReader.warn(
-                            "heat.cool-per-tick = $raw 非法（必须 > 0，否则热量永远不会下降、触顶后永久锁定），" +
+                            "[Gun] $FILE_NAME: heat.cool-per-tick = $raw 非法（必须 > 0，否则热量永远不会下降、触顶后永久锁定），" +
                                 "已回落默认 ${d.coolPerTick}",
                         )
                         d.coolPerTick
@@ -570,6 +576,8 @@ object GunSettings {
 
         // 文档漂移的兜底告警：写在这里的键如果代码不读，启动日志会直接点名。
         config.warnUnknownKeys("armor", setOf("replaces-attribute-defense", "materials"), listOf("materials"))
+        // magazine.repair-materials 已下线（排障不再消耗材料），旧配置留着它时提示一次
+        config.warnUnknownKeys("magazine", setOf("pickup-lock-ticks", "interrupt-distance"))
     }
 
     // ==================== 热量档位 ====================

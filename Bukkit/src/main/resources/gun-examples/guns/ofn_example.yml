@@ -33,8 +33,7 @@ ofn_pistol:
       bolt: 0.9
       inspectChamber: 1.48
       inspectMag: 3.73
-      insertAmmo: 1.2
-      removeAmmo: 0.8
+      insertMag: 1.2
       fix: 3
       fireMode: 0.2
       draw: 0.5
@@ -76,6 +75,8 @@ mag_ofn_5x14:
     ammoInspectionAccuracy: 0
     ammoInspectionTime: 2
     allowFastReload: 1
+    insertAmmo: 1.2
+    removeAmmo: 0.8
 
 ammo_5x14_akt:
   itemdef:

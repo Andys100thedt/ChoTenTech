@@ -33,8 +33,13 @@ data class UsageTimes(
     val bolt: Double = 0.9,
     val inspectChamber: Double = 1.48,
     val inspectMag: Double = 3.73,
-    val insertAmmo: Double = 1.2,
-    val removeAmmo: Double = 0.8,
+    /**
+     * 往**空枪**里装弹匣（`usage.insertMag`）：枪上没有旧弹匣可卸，只有「插入」这一步，
+     * 换弹时用它代替 `reload` / `reloadFast`。
+     *
+     * 压弹 / 退弹的耗时不在这里：压弹时主手拿的是弹匣，耗时属于弹匣（见 [MagData.insertAmmo]）。
+     */
+    val insertMag: Double = 1.2,
     val fix: Double = 3.0,
     val fireMode: Double = 0.2,
     val draw: Double = 0.5,
@@ -93,6 +98,10 @@ data class MagData(
     val ammoInspectionAccuracy: Int = 0,
     val ammoInspectionTime: Double = 2.0,
     val allowFastReload: Boolean = true,
+    /** 往这只弹匣里压入一发的耗时（秒）。 */
+    val insertAmmo: Double = 1.2,
+    /** 从这只弹匣里退出一发的耗时（秒）。 */
+    val removeAmmo: Double = 0.8,
 )
 
 /**
@@ -201,18 +210,23 @@ object GunConfigParser {
             val gunType = str(map, "gunType", "").trim().ifEmpty { category.uppercase() }
 
             val usage = sub(map, "usage")?.let { u ->
+                // 压弹 / 退弹耗时已挪到 mag 段：枪上的这两个键从来读不到（压弹时主手是弹匣）
+                for (legacy in listOf("insertAmmo", "removeAmmo")) {
+                    if (u.containsKey(legacy)) {
+                        GunConfigReader.warn("[Gun] gun $id 的 usage.$legacy 已不再生效，请改写到弹匣的 mag.$legacy")
+                    }
+                }
                 UsageTimes(
-                    reload = dbl(u, "reload", DEFAULT_USAGE.reload),
-                    reloadFast = dbl(u, "reloadFast", DEFAULT_USAGE.reloadFast),
-                    removeMag = dbl(u, "removeMag", DEFAULT_USAGE.removeMag),
-                    bolt = dbl(u, "bolt", DEFAULT_USAGE.bolt),
-                    inspectChamber = dbl(u, "inspectChamber", DEFAULT_USAGE.inspectChamber),
-                    inspectMag = dbl(u, "inspectMag", DEFAULT_USAGE.inspectMag),
-                    insertAmmo = dbl(u, "insertAmmo", DEFAULT_USAGE.insertAmmo),
-                    removeAmmo = dbl(u, "removeAmmo", DEFAULT_USAGE.removeAmmo),
-                    fix = dbl(u, "fix", DEFAULT_USAGE.fix),
-                    fireMode = dbl(u, "fireMode", DEFAULT_USAGE.fireMode),
-                    draw = dbl(u, "draw", DEFAULT_USAGE.draw),
+                    reload = time(u, "reload", DEFAULT_USAGE.reload),
+                    reloadFast = time(u, "reloadFast", DEFAULT_USAGE.reloadFast),
+                    removeMag = time(u, "removeMag", DEFAULT_USAGE.removeMag),
+                    bolt = time(u, "bolt", DEFAULT_USAGE.bolt),
+                    inspectChamber = time(u, "inspectChamber", DEFAULT_USAGE.inspectChamber),
+                    inspectMag = time(u, "inspectMag", DEFAULT_USAGE.inspectMag),
+                    insertMag = time(u, "insertMag", DEFAULT_USAGE.insertMag),
+                    fix = time(u, "fix", DEFAULT_USAGE.fix),
+                    fireMode = time(u, "fireMode", DEFAULT_USAGE.fireMode),
+                    draw = time(u, "draw", DEFAULT_USAGE.draw),
                     // 未配置时保持 NaN，由 GunAim 回落到全局 scope.zoom
                     zoom = if (u.containsKey("zoom")) dbl(u, "zoom", DEFAULT_USAGE.zoom) else DEFAULT_USAGE.zoom,
                 )
@@ -222,13 +236,15 @@ object GunConfigParser {
                 GunAttributes(
                     machineEfficiency = dbl(a, "machineEfficiency", DEFAULT_ATTRIBUTES.machineEfficiency),
                     accuracy = dbl(a, "accuracy", DEFAULT_ATTRIBUTES.accuracy),
-                    bulletSpeed = dbl(a, "bulletSpeed", DEFAULT_ATTRIBUTES.bulletSpeed),
-                    fireRate = dbl(a, "fireRate", DEFAULT_ATTRIBUTES.fireRate),
+                    // 弹速 / 射速 / 射程 / 耐久必须为正：耐久 <= 0 的新枪一出生就是「已损坏」，
+                    // 射速 / 弹速 <= 0 会在射速间隔、弹道里除零或倒飞。非正值告警后回落缺省。
+                    bulletSpeed = positive(a, "bulletSpeed", DEFAULT_ATTRIBUTES.bulletSpeed),
+                    fireRate = positive(a, "fireRate", DEFAULT_ATTRIBUTES.fireRate),
                     barrelLength = dbl(a, "barrelLength", DEFAULT_ATTRIBUTES.barrelLength),
-                    range = dbl(a, "range", DEFAULT_ATTRIBUTES.range),
+                    range = positive(a, "range", DEFAULT_ATTRIBUTES.range),
                     recoilV = dbl(a, "recoilV", DEFAULT_ATTRIBUTES.recoilV),
                     recoilH = dbl(a, "recoilH", DEFAULT_ATTRIBUTES.recoilH),
-                    durability = dbl(a, "durability", DEFAULT_ATTRIBUTES.durability),
+                    durability = positive(a, "durability", DEFAULT_ATTRIBUTES.durability),
                 )
             } ?: DEFAULT_ATTRIBUTES
 
@@ -280,6 +296,8 @@ object GunConfigParser {
                 ammoInspectionAccuracy = int(map, "ammoInspectionAccuracy", DEFAULT_MAG.ammoInspectionAccuracy),
                 ammoInspectionTime = dbl(map, "ammoInspectionTime", DEFAULT_MAG.ammoInspectionTime),
                 allowFastReload = bool(map, "allowFastReload", DEFAULT_MAG.allowFastReload),
+                insertAmmo = time(map, "insertAmmo", DEFAULT_MAG.insertAmmo),
+                removeAmmo = time(map, "removeAmmo", DEFAULT_MAG.removeAmmo),
             )
         } catch (e: Exception) {
             GunConfigReader.warn("[Gun] 解析 mag 段失败 (id=$id): ${e.message}")
@@ -299,15 +317,18 @@ object GunConfigParser {
             AmmoData(
                 id = id,
                 caliber = caliber,
-                penetration = dbl(map, "penetration", DEFAULT_AMMO.penetration),
-                damage = dbl(map, "damage", DEFAULT_AMMO.damage),
-                armorDamage = dbl(map, "armorDamage", DEFAULT_AMMO.armorDamage),
+                // 负伤害 / 负破甲会变成「打一枪回血 / 修甲」；暴击率钳到 0~100（%）。
+                // stuckChance 是卡壳率「修正」，允许为负（好弹药降低卡壳），运行时自有下限。
+                penetration = dbl(map, "penetration", DEFAULT_AMMO.penetration).coerceAtLeast(0.0),
+                damage = dbl(map, "damage", DEFAULT_AMMO.damage).coerceAtLeast(0.0),
+                armorDamage = dbl(map, "armorDamage", DEFAULT_AMMO.armorDamage).coerceAtLeast(0.0),
                 accuracy = dbl(map, "accuracy", DEFAULT_AMMO.accuracy),
-                recoil = dbl(map, "recoil", DEFAULT_AMMO.recoil),
+                recoil = dbl(map, "recoil", DEFAULT_AMMO.recoil).coerceAtLeast(0.0),
                 stuckChance = dbl(map, "stuckChance", DEFAULT_AMMO.stuckChance),
-                critChance = dbl(map, "critChance", DEFAULT_AMMO.critChance),
+                critChance = dbl(map, "critChance", DEFAULT_AMMO.critChance).coerceIn(0.0, 100.0),
                 pellets = int(map, "pellets", DEFAULT_AMMO.pellets).coerceAtLeast(1),
-                speedMult = dbl(map, "speedMult", DEFAULT_AMMO.speedMult),
+                // 弹速倍率 <= 0 会让子弹原地不动或倒着飞
+                speedMult = positive(map, "speedMult", DEFAULT_AMMO.speedMult),
             )
         } catch (e: Exception) {
             GunConfigReader.warn("[Gun] 解析 ammo 段失败 (id=$id): ${e.message}")
@@ -340,7 +361,8 @@ object GunConfigParser {
                 slot = slot.uppercase(),
                 caliber = str(map, "caliber", "").trim().ifEmpty { null },
                 attributes = attributes.getValue(0),
-                suppressor = dbl(map, "suppressor", DEFAULT_ADDON.suppressor),
+                // 0 = 不消音，(0, 1] = 音量倍率；> 1 没有意义（运行时也会钳到 1）
+                suppressor = dbl(map, "suppressor", DEFAULT_ADDON.suppressor).coerceIn(0.0, 1.0),
                 zoom = dbl(map, "zoom", DEFAULT_ADDON.zoom),
                 thermal = bool(map, "thermal", DEFAULT_ADDON.thermal),
                 provider = str(map, "provider", "").trim().uppercase(java.util.Locale.ROOT).ifEmpty { null },
@@ -367,13 +389,14 @@ object GunConfigParser {
 
             ArmorData(
                 id = id,
-                defense = dbl(map, "defense", DEFAULT_ARMOR.defense),
-                defenseLevel = dbl(map, "defenseLevel", DEFAULT_ARMOR.defenseLevel),
+                defense = dbl(map, "defense", DEFAULT_ARMOR.defense).coerceAtLeast(0.0),
+                defenseLevel = dbl(map, "defenseLevel", DEFAULT_ARMOR.defenseLevel).coerceAtLeast(0.0),
                 speed = dbl(map, "speed", DEFAULT_ARMOR.speed),
                 machineEfficiency = dbl(map, "machineEfficiency", DEFAULT_ARMOR.machineEfficiency),
                 material = str(map, "material", DEFAULT_ARMOR.material).trim().ifEmpty { DEFAULT_ARMOR.material },
                 part = parts,
-                durability = dbl(map, "durability", DEFAULT_ARMOR.durability),
+                // 耐久上限 <= 0 的护甲一穿上就是「已破碎」
+                durability = positive(map, "durability", DEFAULT_ARMOR.durability),
                 partConfigured = !declaredParts.isNullOrEmpty(),
             )
         } catch (e: Exception) {
@@ -548,6 +571,17 @@ object GunConfigParser {
             }
         }
         return byLevel
+    }
+
+    /** 读条耗时（秒）：负数没有意义（读条会立即完成且进度条倒走），钳到 0。 */
+    private fun time(map: Map<*, *>, key: String, def: Double): Double = dbl(map, key, def).coerceAtLeast(0.0)
+
+    /** 必须为正的数值：写了非正值时告警并回落缺省（缺键 / 非数字的告警由 [GunConfigReader] 负责）。 */
+    private fun positive(map: Map<*, *>, key: String, def: Double): Double {
+        val value = dbl(map, key, def)
+        if (value > 0.0) return value
+        GunConfigReader.invalid(key, value, def, "正数")
+        return def
     }
 
     /** 「必须是正数」的配置项：非正 / 非有限一律回退到全局缺省值（文档 §2.3 的承诺）。 */

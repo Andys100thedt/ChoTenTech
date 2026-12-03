@@ -63,7 +63,7 @@ object GunMigration {
                 // 只迁「确实是一只新系统弹匣」的物品，且必须是单个：
                 // - 不是弹匣（旧储物袋 / 普通物品带了 cmag 键）→ 迁完也没有弹匣语义，跳过；
                 // - amount != 1 → 整堆共享同一份 ammo 列表，写进去就是复制；
-                // - 已经有 sertraline_data.mag.ammo（新版数据）→ 覆盖它等于把新压进去的子弹换成旧表。
+                // - sertraline_data.mag.ammo 已非空（新版数据）→ 覆盖它等于把新压进去的子弹换成旧表。
                 val mag = GunRegistry.magOf(target.item)
                 if (mag == null || target.item.amount != 1) {
                     skipped++
@@ -132,7 +132,7 @@ object GunMigration {
                     "  扫描到 <#F2F5FA>$scanned<#A9B4C3> 个旧弹匣 / " +
                         "可迁移 <#F2F5FA>$migratable<#A9B4C3> 发 / " +
                         "丢弃 <#F2F5FA>$discarded<#A9B4C3> 发 / " +
-                        "跳过 <#F2F5FA>$skipped<#A9B4C3> 个物品（非单个新系统弹匣或已有新数据）"
+                        "跳过 <#F2F5FA>$skipped<#A9B4C3> 个物品（非单个新系统弹匣或新数据非空）"
                 )
                 if (details.isEmpty()) {
                     appendLine("  <#6E7A8C>没有丢弃项，全部 ID 都能在 GunRegistry.ammo 里找到")
@@ -274,14 +274,17 @@ object GunMigration {
         }
     }
 
-    /** 物品上是否已经写过新版 `sertraline_data.mag.ammo`（写过就不再迁移，避免覆盖新数据）。 */
-    private fun hasNewMagAmmo(item: ItemStack): Boolean {
-        return try {
-            val root = item.getItemTag().getDeep("sertraline_data.mag") as? ItemTag ?: return false
-            root["ammo"] != null
-        } catch (_: Exception) {
-            false
-        }
+    /**
+     * 物品上的新版 `sertraline_data.mag.ammo` 是否**非空**（非空就不再迁移，避免覆盖新数据）。
+     *
+     * 只看「键存不存在」是错的：mag 段处理器在构建 / 重建弹匣时总会补一个空的 `ammo: []`，
+     * 带着 `cmag` 被重建过的旧弹匣因此被当成「已有新数据」永久跳过，里面的旧子弹就再也迁不出来。
+     * 新列表为空时用旧数据填充不会造成复制：新系统从不读 `cmag`，这些子弹此前从未被取出过。
+     */
+    private fun hasNewMagAmmo(item: ItemStack): Boolean = try {
+        MagazineCore.readAmmo(item).isNotEmpty()
+    } catch (_: Exception) {
+        false
     }
 
     /** 逗号拼接的 ID 串 → 列表（空串 / 空元素一律丢掉）。 */
@@ -312,7 +315,8 @@ object GunMigration {
             tag.putDeep("sertraline_data.mag.v", MagazineCore.DATA_VERSION)
             tag.putDeep("sertraline_data.mag.ammo", migrated)
             tag.saveTo(item)
-            true
+            // 回读确认：saveTo 吞异常时不能把它记成「已写回」
+            MagazineCore.readAmmo(item) == migrated && item.getItemTag()["cmag"] == null
         } catch (_: Exception) {
             false
         }

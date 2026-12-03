@@ -333,12 +333,30 @@ object ArmorManager {
         shotCache.clear()
     }
 
-    /** 仅完全破碎的护甲可修；调用方负责材料校验与消耗。 */
+    /**
+     * 维修：耐久提升到「上限的 50%」，已高于 50% 的再补上限的 50%（不超过上限）。
+     *
+     * 以前只允许修「耐久为 0」的护甲，而 [ArmorRepair] 已经放开了「未满即可修」——
+     * 两边对不上，0~上限之间的护甲每次都是「扣材料 → 维修失败 → 退材料」。
+     * 也不能简单写死成 50%：耐久 80% 的护甲修完反而掉到 50%。
+     *
+     * @return 维修后耐久确实提高了才返回 true；调用方负责材料校验与消耗
+     */
     fun repair(item: ItemStack): Boolean {
         val data = GunRegistry.armorOf(item) ?: return false
-        if (durability(item, data) > 0.0) return false
-        writeDurability(item, data.durability.coerceAtLeast(0.0) * 0.5)
+        val before = durability(item, data)
+        val next = repairedDurability(before, data.durability)
+        if (next <= before + 1e-6) return false
+        writeDurability(item, next)
         return true
+    }
+
+    /** [repair] 的纯计算部分（便于单测）：低于半耐久修到一半，否则补一半上限，不超过上限。 */
+    internal fun repairedDurability(before: Double, maxDurability: Double): Double {
+        val max = maxDurability.coerceAtLeast(0.0)
+        val half = max * 0.5
+        val current = before.coerceIn(0.0, max)
+        return (if (current < half) half else current + half).coerceAtMost(max)
     }
 
     fun totalMachineEfficiencyModifier(player: Player): Double = pieces(player).sumOf {

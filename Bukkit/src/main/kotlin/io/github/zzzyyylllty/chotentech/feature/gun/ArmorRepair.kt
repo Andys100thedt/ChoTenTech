@@ -45,7 +45,8 @@ object ArmorRepair {
     }
 
     /**
-     * `/cttgun repairarmor`：维修主手里耐久为 0 的护甲，消耗 2 个材质对应的维修材料，修至 50%。
+     * `/cttgun repairarmor`：维修主手里未满耐久的护甲，消耗 2 个材质对应的维修材料，
+     * 低于 50% 的修至 50%，否则再补上限的 50%（见 [ArmorManager.repair]）。
      */
     fun repair(sender: CommandSender) {
         val player = sender as? Player ?: run {
@@ -81,14 +82,17 @@ object ArmorRepair {
         }
         consumeMaterial(player, repairType, REPAIR_COST)
         if (!ArmorManager.repair(held)) {
-            player.inventory.addItem(ItemStack(repairType, 2))
+            // 背包放不下的部分掉在脚下，不能让退还的材料凭空消失
+            player.inventory.addItem(ItemStack(repairType, REPAIR_COST)).values.forEach {
+                player.world.dropItemNaturally(player.location, it)
+            }
             sender.sendComponent("<#E08A98>维修失败，材料已返还")
             return
         }
         player.inventory.setItemInMainHand(held)
         sender.sendComponent(
-            "<#8FD4A6>护甲已修至 50%：<#EFDF8F>${GunDebugCommand.num(ArmorManager.durability(held, data))}" +
-                "<#A9B4C3>/${GunDebugCommand.num(data.durability)}，消耗 $repairName ×2"
+            "<#8FD4A6>护甲已维修：<#EFDF8F>${GunDebugCommand.num(ArmorManager.durability(held, data))}" +
+                "<#A9B4C3>/${GunDebugCommand.num(data.durability)}，消耗 $repairName ×$REPAIR_COST"
         )
     }
 

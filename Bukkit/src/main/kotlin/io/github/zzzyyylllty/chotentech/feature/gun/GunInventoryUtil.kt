@@ -208,7 +208,7 @@ object GunInventoryUtil {
         /** 全部进了背包。 */
         BAGGED,
 
-        /** 进了一部分，其余已经带拾取冷却掉在脚下（物品已有唯一归属，不要再交付）。 */
+        /** 进了一部分，其余已经掉在脚下（物品已有唯一归属，不要再交付）。 */
         OVERFLOWED,
 
         /** 一点都没交出去，调用方可以再尝试一次掉落兜底。 */
@@ -216,7 +216,11 @@ object GunInventoryUtil {
     }
 
     /**
-     * 进背包，装不下的带拾取冷却掉在脚下。
+     * 进背包，装不下的掉在脚下（**不带**拾取冷却）。
+     *
+     * 走到这里的都是「标准换弹换下的旧弹匣 / 卸下的弹匣 / 退出的子弹」，设计文档要求
+     * 「背包满则掉地，无拾取冷却」。以前溢出的弹匣也被打上 100 tick 冷却 —— 背包满时卸匣，
+     * 玩家腾出空位后 5 秒内连自己的弹匣都捡不起来。拾取冷却只属于快速换弹的主动丢弃。
      *
      * 返回值语义见 [HandBack]：只有 [HandBack.FAILED] 才代表这件物品还没被安置、
      * 调用方可以再掉一次；其余两种情况都**不能**再交付，否则就是复制。
@@ -227,7 +231,7 @@ object GunInventoryUtil {
             if (leftover.isEmpty()) return HandBack.BAGGED
             var droppedAll = true
             for (rest in leftover.values) {
-                if (!dropAtFeet(player, rest, withCooldown = true)) droppedAll = false
+                if (!dropAtFeet(player, rest, withCooldown = false)) droppedAll = false
             }
             devLog {
                 "[Gun] 背包已满，溢出的 ${item.type} ×${leftover.values.sumOf { it.amount }} " +

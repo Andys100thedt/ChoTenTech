@@ -224,7 +224,9 @@ private object MagDialogImpl {
             player = player,
         ) { target ->
             val held = target.inventory.itemInMainHand
-            val ammoId = matchingAmmo
+            // 点击时重新找：界面打开时捕获的弹种可能已经用完（背包里还有同口径的另一种），
+            // 沿用旧值会提示「没有 X 了」，而界面上又显示还能压。
+            val ammoId = GunInventoryUtil.firstMatchingAmmo(target, mag)
             if (ammoId == null) {
                 GunText.prompt(target, "<#E08A98>背包里没有匹配 ${mag.caliber} 的子弹")
                 reshow(target)

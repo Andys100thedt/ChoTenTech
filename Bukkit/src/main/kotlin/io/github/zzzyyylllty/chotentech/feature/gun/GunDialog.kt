@@ -166,7 +166,10 @@ private object GunDialogImpl {
 
         val title = mmUtil.deserialize("<gold>武器操作</gold> <#6E7A8C>·</#6E7A8C> <#F2F5FA>$name</#F2F5FA>")
         val bodies = buildBodies(player, held, gun, state, capacity)
-        val buttons = buildButtons(player, held, gun, state)
+        // 绑定身份从**槽位里实际存着的物品**回读：readEnsured 新生成的 instanceId 若没能落回槽位，
+        // 这里读到空串，按钮就不做身份校验（宁可不绑，也不能让每次点击都被误判为「换了枪」）。
+        val boundInstance = GunInstance.read(player.inventory.itemInMainHand)?.instanceId.orEmpty()
+        val buttons = buildButtons(player, held, gun, state, boundInstance)
         val exit = ActionButton.builder(mmUtil.deserialize("<#E08A98>关闭</#E08A98>"))
             .tooltip(mmUtil.deserialize("<#A9B4C3>关掉这个界面，回到游戏"))
             .width(BUTTON_WIDTH)
@@ -262,7 +265,13 @@ private object GunDialogImpl {
     // ==================== 按钮 ====================
 
     /** 按钮文案与可用条件全部来自 [GunButtons]（与箱子版同一份定义）。 */
-    private fun buildButtons(player: Player, held: ItemStack, gun: GunData, state: GunState): List<ActionButton> =
+    private fun buildButtons(
+        player: Player,
+        held: ItemStack,
+        gun: GunData,
+        state: GunState,
+        instanceId: String,
+    ): List<ActionButton> =
         GunButtons.build(player, held, gun, state).map { spec ->
             button(
                 label = spec.label,
@@ -270,6 +279,7 @@ private object GunDialogImpl {
                 enabledTip = spec.lines.joinToString("<br>") { "<#A9B4C3>$it" },
                 disabledTip = spec.disabledReason,
                 player = player,
+                instanceId = instanceId,
             ) { target -> GunButtons.perform(spec.key, target, fromMenu = false) }
         }
 
@@ -285,6 +295,7 @@ private object GunDialogImpl {
         enabledTip: String,
         disabledTip: String,
         player: Player,
+        instanceId: String,
         action: (Player) -> Unit,
     ): ActionButton {
         val tip = if (enabled) enabledTip else "<#E08A98>$disabledTip"
@@ -300,7 +311,7 @@ private object GunDialogImpl {
             .action(
                 DialogAction.customClick(
                     { _, audience ->
-                        runAction(audience as? Player ?: player, enabled, disabledTip, action)
+                        runAction(audience as? Player ?: player, enabled, disabledTip, instanceId, action)
                     },
                     ClickCallback.Options.builder().build(),
                 ),
@@ -313,6 +324,7 @@ private object GunDialogImpl {
         target: Player,
         enabled: Boolean,
         disabledReason: String,
+        instanceId: String,
         action: (Player) -> Unit,
     ) {
         if (!target.isOnline) return
@@ -328,6 +340,12 @@ private object GunDialogImpl {
             val held = target.inventory.itemInMainHand
             if (GunRegistry.gunOf(held) == null) {
                 GunText.prompt(target, "<#E08A98>主手已经不是枪械了")
+                return@submit
+            }
+            // 按钮绑定打开对话框时的那把枪（与弹匣对话框一致）：对话框是客户端界面，
+            // 打开后主手可能已换成另一把枪，按钮文案 / 可用状态都是按旧枪算的，不能套到新枪上。
+            if (instanceId.isNotEmpty() && GunInstance.read(held)?.instanceId != instanceId) {
+                GunText.prompt(target, "<#E08A98>主手的枪已更换，请重新打开菜单")
                 return@submit
             }
             try {

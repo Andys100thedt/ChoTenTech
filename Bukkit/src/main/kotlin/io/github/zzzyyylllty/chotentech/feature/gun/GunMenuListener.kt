@@ -109,7 +109,7 @@ object GunMenuListener {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     fun onInventoryClick(event: InventoryClickEvent) {
         // ⚠️ holder 必须从「视图顶层」取。
-        // `event.inventory` 是**被点击的那一张**背包：玩家点自己背包时它的 holder 是 Player，
+        // 不能用 `event.clickedInventory`（被点击的那一张）：玩家点自己背包时它的 holder 是 Player，
         // 拿它判菜单会直接 return —— event.isCancelled 从未置位，shift 点击就能把背包物品
         // 塞进上方锁定的菜单里，关界面后随 Inventory 一起消失（净丢失）。
         val top: Inventory = try {

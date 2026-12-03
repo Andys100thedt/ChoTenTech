@@ -74,8 +74,8 @@ object AddonManager {
      * 已安装且定义仍存在的配件；定义已删除 / 改名的条目被忽略（见 [staleAddons]）。
      *
      * 传了 [gun] 时还会过滤掉**已不适配**的条目（槽位被配置删掉、`gunType` / 口径被改窄之后
-     * 留在这把枪上的老配件）：这些配件既卸不下来（菜单按「不支持的槽位」拦掉），
-     * 又能继续按 [effectiveAttributes] 加属性，等于给老枪白送永久增益。
+     * 留在这把枪上的老配件）：否则它们会继续按 [effectiveAttributes] 加属性，等于给老枪白送永久增益。
+     * 改装菜单允许把这些配件卸下（定义仍在时返还物品）。
      */
     fun installed(held: ItemStack, gun: GunData? = null): List<AddonData> =
         readAddons(held).entries.mapNotNull { (slot, entry) ->

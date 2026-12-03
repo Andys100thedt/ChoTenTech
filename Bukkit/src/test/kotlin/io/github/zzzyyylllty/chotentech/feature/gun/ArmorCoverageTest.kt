@@ -59,4 +59,15 @@ class ArmorCoverageTest {
         assertFalse(ArmorManager.slotCovers("HEAD", "BODY"))
         assertFalse(ArmorManager.slotCovers("HEAD", "LARM"))
     }
+
+    @Test
+    fun `repair lifts low durability to half and tops up the rest`() {
+        // 破碎 / 低于一半：修到 50%
+        assertEquals(50.0, ArmorManager.repairedDurability(0.0, 100.0), 1e-9)
+        assertEquals(50.0, ArmorManager.repairedDurability(20.0, 100.0), 1e-9)
+        // 已高于一半：补一半上限，不超过上限（以前会被「修」回 50%）
+        assertEquals(100.0, ArmorManager.repairedDurability(80.0, 100.0), 1e-9)
+        assertEquals(100.0, ArmorManager.repairedDurability(50.0, 100.0), 1e-9)
+        assertEquals(0.0, ArmorManager.repairedDurability(10.0, 0.0), 1e-9)
+    }
 }

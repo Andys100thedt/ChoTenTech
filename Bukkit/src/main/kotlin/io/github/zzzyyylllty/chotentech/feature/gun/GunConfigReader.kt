@@ -60,7 +60,8 @@ internal object GunConfigReader {
         reported.clear()
     }
 
-    private fun invalid(key: String, raw: Any?, def: Any?, expect: String) {
+    /** 「写了但非法」的统一告警（带当前解析上下文）；解析器做额外范围校验时也走这里。 */
+    fun invalid(key: String, raw: Any?, def: Any?, expect: String) {
         val where = context.get()?.let { "$it: " }.orEmpty()
         warn("[Gun] ${where}配置项 `$key` 的值 '$raw' 不是$expect，已使用缺省值 $def")
     }

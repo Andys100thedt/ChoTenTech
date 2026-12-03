@@ -6,6 +6,7 @@ import com.github.retrooper.packetevents.event.PacketListenerPriority
 import com.github.retrooper.packetevents.event.PacketListenerCommon
 import com.github.retrooper.packetevents.event.PacketReceiveEvent
 import com.github.retrooper.packetevents.protocol.packettype.PacketType
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientInteractEntity
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerDigging
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
@@ -54,6 +55,20 @@ object GunPacketInput : PacketListener {
      */
     private val armed = ConcurrentHashMap.newKeySet<UUID>()
 
+    /**
+     * 「下一个挥臂包不是左键」的标记：uuid → 置位时刻（纳秒）。
+     *
+     * 客户端在**右键交互成功**（开门 / 开箱子 / 锄地预测 / 右键实体）和**按 Q 丢弃**之后
+     * 也会立刻补发一个 `ANIMATION`（挥臂）包。以前它一律被当成左键 PRESS：
+     * AUTO 模式下右键开个门、按 Q 换弹都会凭空续上一段自动射击。
+     * CraftBukkit 对右键用 `firedInteract` 做了同样的过滤，这里补上包层这一份。
+     *
+     * 标记只对**紧跟着**的那个挥臂包生效：中间来了任何别的包（移动 / tick 结束……）就作废，
+     * 再加一个很短的时间上限，避免右键按住期间把真正的左键吞掉。
+     */
+    private const val SWING_SUPPRESS_NANOS = 50_000_000L
+    private val suppressNextSwing = ConcurrentHashMap<UUID, Long>()
+
     fun setArmed(uuid: UUID, holding: Boolean) {
         if (holding) armed.add(uuid) else armed.remove(uuid)
     }
@@ -87,22 +102,54 @@ object GunPacketInput : PacketListener {
         val uuid = event.user.uuid ?: return
         // 主手不是枪的玩家直接跳过：不查 Bukkit 玩家、不排主线程任务
         if (!armed.contains(uuid)) return
-        when (event.packetType) {
+        val type = event.packetType
+        if (type == PacketType.Play.Client.ANIMATION) {
+            // 紧跟在右键交互 / 丢弃后面的挥臂包不是左键（见 [suppressNextSwing]）
+            val markedAt = suppressNextSwing.remove(uuid)
+            if (markedAt != null && System.nanoTime() - markedAt <= SWING_SUPPRESS_NANOS) return
+            dispatch(uuid, GunShoot.TriggerSignal.PRESS)
+            return
+        }
+        // 任何别的包都让「下一个挥臂包」标记作废（只认紧跟着的那一个）
+        suppressNextSwing.remove(uuid)
+        when (type) {
             PacketType.Play.Client.PLAYER_DIGGING -> {
                 // 用枚举名称而非编译期枚举常量，兼容 PacketEvents 2.10~2.14 的命名差异。
                 when (WrapperPlayClientPlayerDigging(event).action.toString().uppercase()) {
                     "START_DESTROY_BLOCK", "START_DIGGING" ->
                         dispatch(uuid, GunShoot.TriggerSignal.PRESS)
+                    "DROP_ITEM", "DROP_ITEM_STACK" -> {
+                        // 原版按 Q 丢弃后会补一个挥臂包
+                        markSwingSuppressed(uuid)
+                        dispatch(uuid, GunShoot.TriggerSignal.RELEASE)
+                    }
                     "ABORT_DESTROY_BLOCK", "CANCEL_DIGGING", "RELEASE_USE_ITEM", "STOP_DESTROY_BLOCK",
-                    "FINISH_DIGGING", "DROP_ITEM", "DROP_ITEM_STACK", "SWAP_ITEM_WITH_OFFHAND" ->
+                    "FINISH_DIGGING", "SWAP_ITEM_WITH_OFFHAND" ->
                         dispatch(uuid, GunShoot.TriggerSignal.RELEASE)
                     else -> Unit
                 }
             }
-            PacketType.Play.Client.ANIMATION -> dispatch(uuid, GunShoot.TriggerSignal.PRESS)
+            // 右键方块 / 右键空气：交互成功时客户端会补一个挥臂包
+            PacketType.Play.Client.PLAYER_BLOCK_PLACEMENT, PacketType.Play.Client.USE_ITEM ->
+                markSwingSuppressed(uuid)
+            PacketType.Play.Client.INTERACT_ENTITY -> {
+                // 只有右键实体（INTERACT / INTERACT_AT）要过滤；左键攻击后的挥臂就是开火
+                val action = try {
+                    WrapperPlayClientInteractEntity(event).action
+                } catch (_: Throwable) {
+                    null
+                }
+                if (action != null && action != WrapperPlayClientInteractEntity.InteractAction.ATTACK) {
+                    markSwingSuppressed(uuid)
+                }
+            }
             PacketType.Play.Client.HELD_ITEM_CHANGE -> dispatch(uuid, GunShoot.TriggerSignal.RELEASE)
             else -> Unit
         }
+    }
+
+    private fun markSwingSuppressed(uuid: UUID) {
+        suppressNextSwing[uuid] = System.nanoTime()
     }
 
     private fun dispatch(uuid: UUID, signal: GunShoot.TriggerSignal) {
@@ -142,6 +189,7 @@ object GunPacketInput : PacketListener {
     fun forget(player: Player) {
         val uuid = player.uniqueId
         armed.remove(uuid)
+        suppressNextSwing.remove(uuid)
         windowStart.remove(uuid)
         windowUsed.remove(uuid)
         dropped.remove(uuid)
@@ -149,6 +197,7 @@ object GunPacketInput : PacketListener {
 
     fun forgetAll() {
         armed.clear()
+        suppressNextSwing.clear()
         windowStart.clear()
         windowUsed.clear()
         dropped.clear()

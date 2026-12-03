@@ -122,6 +122,11 @@ class PlayerGunSession(val uuid: UUID) {
     /** 出枪体力不足提示的上次时间（毫秒），用于节流。 */
     var lastDrawFailNoticeAt: Long = 0L
 
+    // ==================== 输入 ====================
+
+    /** 上一次「Q 换弹」被接管时的服务器 tick（-1 = 没有）；用来过滤紧跟着的挥臂包。 */
+    var lastDropReloadTick: Long = -1L
+
     // ==================== 位移（散布的「移动中」判定） ====================
 
     /**

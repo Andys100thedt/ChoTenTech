@@ -29,8 +29,7 @@ sr_762_bolt:
       bolt: 1.4
       inspectChamber: 1.6
       inspectMag: 3.5
-      insertAmmo: 1.1
-      removeAmmo: 0.7
+      insertMag: 2.0
       fix: 5
       fireMode: 0.2
       draw: 1.1
@@ -69,6 +68,8 @@ mag_sr_762_5:
     ammoInspectionAccuracy: 1
     ammoInspectionTime: 2
     allowFastReload: 1
+    insertAmmo: 1.1
+    removeAmmo: 0.7
 
 ammo_762_ap:
   itemdef:
@@ -125,8 +126,7 @@ crossbow_hunting:
       bolt: 1.2
       inspectChamber: 1.4
       inspectMag: 3.0
-      insertAmmo: 1.2
-      removeAmmo: 0.8
+      insertMag: 1.7
       fix: 3
       fireMode: 0.2
       draw: 0.8
@@ -163,6 +163,8 @@ mag_crossbow_quiver:
     ammoInspectionAccuracy: 1
     ammoInspectionTime: 1.5
     allowFastReload: 0
+    insertAmmo: 1.2
+    removeAmmo: 0.8
 
 ammo_bolt_standard:
   itemdef:

@@ -16,7 +16,8 @@ import java.util.UUID
  * - `onDone`：这一发正常结算；
  * - `onStopped`：结算失败（弹匣被换 / 背包没子弹 / 交付失败……）或读条被**中断**。
  *
- * 被新动作顶掉或被 [TimedActionRunner.cancel] 静默取消时两者都不回调（新动作有自己的回调）。
+ * 被新动作顶掉或被 [TimedActionRunner.cancel] 静默取消时同样回调 `onStopped`
+ * （[TimedActionRunner.cancel] 会调 `onAbort`），所以 `onStopped` 里不能假设「读条已失败、玩家看过提示」。
  * 起读条前的校验失败直接返回 false，也不回调。
  *
  * ### 叠堆弹匣
@@ -80,6 +81,12 @@ object MagLoadingService {
     private fun bindHeldMag(player: Player, magItem: ItemStack): String? {
         if (magItem.amount != 1) {
             GunText.prompt(player, GunInventoryUtil.STACKED_MAG_MESSAGE)
+            return null
+        }
+        // ensureMagIdentity 会把 magItem **写进主手槽位**：传进来的若不是主手那只
+        // （公开入口 GunAction.insertRound 等接受任意物品），就等于把它复制一份盖掉主手物品。
+        if (player.inventory.itemInMainHand != magItem) {
+            GunText.prompt(player, "<#E08A98>弹匣已经不在主手了")
             return null
         }
         val id = GunInventoryUtil.ensureMagIdentity(player, player.inventory.heldItemSlot, magItem)
@@ -257,6 +264,9 @@ object MagLoadingService {
         // 子弹物品必须先构建成功，失败时不能 pop。
         val item = GunInventoryUtil.buildAmmoItem(player, ammoId)
         if (item == null) {
+            // 弹种配置已被删除、物品也造不出来：这一发在世界上不存在对应物品，留在弹匣里只会让
+            // 这只弹匣永远退不出弹、也换不上枪（换弹会拒绝含无效弹药的弹匣）。直接移除，不交付任何东西。
+            if (GunRegistry.ammo(ammoId) == null) return discardInvalidRound(player, target, before, magId, ammoId)
             GunText.prompt(player, "<#E08A98>子弹物品构建失败，退弹已取消")
             return false
         }
@@ -302,18 +312,34 @@ object MagLoadingService {
         return true
     }
 
+    /** 移除末位一发已失效的弹药（不交付物品），并回读确认。 */
+    private fun discardInvalidRound(
+        player: Player,
+        target: ItemStack,
+        before: List<String>,
+        magId: String,
+        ammoId: String,
+    ): Boolean {
+        val expected = before.dropLast(1)
+        if (!MagazineCore.writeAmmo(target, expected) || MagazineCore.readAmmo(target) != expected) {
+            GunText.prompt(player, "<#E08A98>弹匣写入失败，退弹已取消")
+            return false
+        }
+        GunInventoryUtil.writeBackMainHand(player, target, "移除失效弹药")
+        devLog { "[Gun] 弹匣内失效弹药已移除 (mag=$magId, ammo=$ammoId)" }
+        GunText.prompt(player, "<#DFBD7C>弹种 <#EFDF8F>$ammoId</#EFDF8F><#DFBD7C> 已失效，已从弹匣中移除")
+        GunHud.update(player)
+        return true
+    }
+
     /**
      * 压弹 / 退弹的时长（两者共用同一套 ME / loadingSpeed 修正）：
      * `base * loadingSpeedFactor * (1 + (1 - MEratio) * AMMO_MOVE_ME_PENALTY)`。
      */
     private fun ammoMoveDuration(player: Player, mag: MagData, insert: Boolean): Double {
-        val heldGun = GunRegistry.gunOf(player.inventory.itemInMainHand)
-        val base = if (insert) {
-            heldGun?.usage?.insertAmmo ?: DEFAULT_USAGE.insertAmmo
-        } else {
-            heldGun?.usage?.removeAmmo ?: DEFAULT_USAGE.removeAmmo
-        }
-        val ratio = ReloadService.meRatio(player, heldGun, mag)
+        // 耗时属于弹匣本身：压弹时主手一定是弹匣，以前读「主手的枪」永远读不到、恒为缺省值
+        val base = if (insert) mag.insertAmmo else mag.removeAmmo
+        val ratio = ReloadService.meRatio(player, null, mag)
         return base.coerceAtLeast(0.0) * ReloadService.loadingSpeedFactor(mag) *
             (1.0 + (1.0 - ratio) * GunActionConstants.AMMO_MOVE_ME_PENALTY)
     }
@@ -348,6 +374,11 @@ object MagLoadingService {
         }
         val ammoId = GunInventoryUtil.firstMatchingAmmo(player, mag) ?: run {
             GunText.prompt(player, "<#E08A98>背包里没有匹配 <#EFDF8F>${mag.caliber}</#EFDF8F><#E08A98> 的子弹")
+            return false
+        }
+        // 已在读条时直接拒绝：先换代次再被拒，会把正在跑的旧链也一起掐断
+        if (TimedActionRunner.isBusy(player)) {
+            GunText.prompt(player, "<#E08A98>正在进行其它动作，请等它完成")
             return false
         }
         val token = nextBulkToken(player)
@@ -419,6 +450,10 @@ object MagLoadingService {
         }
         if (MagazineCore.readAmmo(magItem).isEmpty()) {
             GunText.prompt(player, "<#DFBD7C>弹匣已经空了")
+            return false
+        }
+        if (TimedActionRunner.isBusy(player)) {
+            GunText.prompt(player, "<#E08A98>正在进行其它动作，请等它完成")
             return false
         }
         // 链头就绑定身份：之后每一步都要求是同一只弹匣

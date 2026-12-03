@@ -62,7 +62,7 @@ object GunRegistry {
                 // 以 getAllItems() 的 key 为准（这正是 getId() / buildItem() 使用的 ID），
                 // item.key 只在极端情况下做兜底。
                 val id = key.ifBlank { item.key }
-                loadOne(id, item.config, guns, mags, ammos, addons, armors)
+                failed += loadOne(id, item.config, guns, mags, ammos, addons, armors)
             } catch (e: Exception) {
                 failed++
                 GunConfigReader.warn("[Gun] 加载物品 ${key} 失败，已跳过: ${e.message}")
@@ -88,6 +88,9 @@ object GunRegistry {
     /**
      * 解析单个物品的全部枪械段。同一个物品理论上可以同时带多段（例如枪 + 默认弹匣），
      * 所以这里逐段独立处理，互不影响。
+     *
+     * @return 解析失败的段数。各 parse 函数失败时只返回 null（不抛异常），
+     *   以前这里不计数，重载日志的「失败 N」永远是 0。
      */
     private fun loadOne(
         id: String,
@@ -97,13 +100,14 @@ object GunRegistry {
         ammos: MutableMap<String, AmmoData>,
         addons: MutableMap<String, AddonData>,
         armors: MutableMap<String, ArmorData>,
-    ) {
-        section(config, "gun")?.let { raw ->
-            guard("gun", id) { GunConfigParser.parseGun(id, raw)?.also { guns[id] = it } }
+    ): Int {
+        var failed = 0
+        fun <T : Any> put(section: String, target: MutableMap<String, T>, parse: () -> T?) {
+            val ok = guard(section, id) { parse()?.also { target[id] = it } != null }
+            if (!ok) failed++
         }
-        section(config, "mag")?.let { raw ->
-            guard("mag", id) { GunConfigParser.parseMag(id, raw)?.also { mags[id] = it } }
-        }
+        section(config, "gun")?.let { raw -> put("gun", guns) { GunConfigParser.parseGun(id, raw) } }
+        section(config, "mag")?.let { raw -> put("mag", mags) { GunConfigParser.parseMag(id, raw) } }
         section(config, "ammo")?.let { raw ->
             // 兼容写法：ammo 段同时带 gunType + attributes 且没有 damage/penetration 时按配件解析。
             // 该写法已弃用：保留兼容，但加载时正式告警，提示改写成 addon 段。
@@ -111,17 +115,14 @@ object GunRegistry {
                 GunConfigReader.warn(
                     "[Gun] 物品 $id 用 ammo 段写配件（gunType + attributes）的兼容写法已弃用，请改写成 addon 段"
                 )
-                guard("ammo(addon 兼容)", id) { GunConfigParser.parseAddon(id, raw)?.also { addons[id] = it } }
+                put("ammo(addon 兼容)", addons) { GunConfigParser.parseAddon(id, raw) }
             } else {
-                guard("ammo", id) { GunConfigParser.parseAmmo(id, raw)?.also { ammos[id] = it } }
+                put("ammo", ammos) { GunConfigParser.parseAmmo(id, raw) }
             }
         }
-        section(config, "addon")?.let { raw ->
-            guard("addon", id) { GunConfigParser.parseAddon(id, raw)?.also { addons[id] = it } }
-        }
-        section(config, "armor")?.let { raw ->
-            guard("armor", id) { GunConfigParser.parseArmor(id, raw)?.also { armors[id] = it } }
-        }
+        section(config, "addon")?.let { raw -> put("addon", addons) { GunConfigParser.parseAddon(id, raw) } }
+        section(config, "armor")?.let { raw -> put("armor", armors) { GunConfigParser.parseArmor(id, raw) } }
+        return failed
     }
 
     private fun section(config: Map<*, *>, key: String): Map<*, *>? = config[key] as? Map<*, *>
@@ -164,11 +165,13 @@ object GunRegistry {
         }
     }
 
-    private fun guard(section: String, id: String, block: () -> Unit) {
-        try {
+    /** 执行单段注册；返回是否成功（异常与解析失败都算失败）。 */
+    private fun guard(section: String, id: String, block: () -> Boolean): Boolean {
+        return try {
             block()
         } catch (e: Exception) {
             GunConfigReader.warn("[Gun] 注册 $section 段失败 (id=$id)，已跳过: ${e.message}")
+            false
         }
     }
 

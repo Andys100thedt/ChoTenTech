@@ -358,7 +358,7 @@ object GunDebugCommand {
             )
             appendLine(
                 "  <#A9B4C3>usage(s) <#F2F5FA>查膛 ${num(u.inspectChamber)} / 检视弹匣 ${num(u.inspectMag)}" +
-                    " / 压弹 ${num(u.insertAmmo)} / 退弹 ${num(u.removeAmmo)}"
+                    " / 空枪装匣 ${num(u.insertMag)}"
             )
             append(
                 "  <#A9B4C3>usage(s) <#F2F5FA>修理 ${num(u.fix)} / 切模式 ${num(u.fireMode)}" +
@@ -377,7 +377,9 @@ object GunDebugCommand {
         appendLine(
             "  <#A9B4C3>机械效率 <#EFDF8F>${num(mag.machineEfficiency)}" +
                 " <#6E7A8C>|</#6E7A8C> <#A9B4C3>检视精度 <#EFDF8F>${mag.ammoInspectionAccuracy}" +
-                " <#6E7A8C>|</#6E7A8C> <#A9B4C3>检视耗时 <#EFDF8F>${num(mag.ammoInspectionTime)}s"
+                " <#6E7A8C>|</#6E7A8C> <#A9B4C3>检视耗时 <#EFDF8F>${num(mag.ammoInspectionTime)}s" +
+                " <#6E7A8C>|</#6E7A8C> <#A9B4C3>压弹 <#EFDF8F>${num(mag.insertAmmo)}s" +
+                " <#6E7A8C>|</#6E7A8C> <#A9B4C3>退弹 <#EFDF8F>${num(mag.removeAmmo)}s"
         )
         append("  <#A9B4C3>允许快速装填 <#EFDF8F>${mag.allowFastReload}")
     }
@@ -393,7 +395,7 @@ object GunDebugCommand {
         appendLine(
             "  <#A9B4C3>精度修正 <#EFDF8F>${num(ammo.accuracy)}" +
                 " <#6E7A8C>|</#6E7A8C> <#A9B4C3>后坐 <#EFDF8F>${num(ammo.recoil)}%" +
-                " <#6E7A8C>|</#6E7A8C> <#A9B4C3>射速系数 <#EFDF8F>${num(ammo.speedMult)}"
+                " <#6E7A8C>|</#6E7A8C> <#A9B4C3>弹速系数 <#EFDF8F>${num(ammo.speedMult)}"
         )
         appendLine(
             "  <#A9B4C3>卡壳率 <#EFDF8F>${num(ammo.stuckChance)}" +
@@ -466,7 +468,15 @@ object GunDebugCommand {
             when {
                 isAddon -> List(count) { AddonItems.build(id, player, level) }
                 instanced -> List(count) { Sertraline.api().buildItem(id, player, amount = 1) }
-                else -> listOf(Sertraline.api().buildItem(id, player, amount = count))
+                sample == null -> listOf(null)
+                else -> {
+                    // 普通物品按最大堆叠拆成多叠：以前直接 buildItem(amount = count) 造出一叠 2304 个，
+                    // 超出堆叠上限的 ItemStack 掉在地上 / 进背包都是非法状态（客户端显示错乱、存档时被截断）。
+                    val stackSize = sample.maxStackSize.coerceAtLeast(1)
+                    (0 until count step stackSize).map { start ->
+                        sample.clone().also { it.amount = minOf(stackSize, count - start) }
+                    }
+                }
             }
         } catch (e: Exception) {
             sender.sendComponent("<#E08A98>构建物品失败: ${e.message}")
@@ -530,15 +540,36 @@ object GunDebugCommand {
             sender.sendComponent("<#E08A98>主手不是枪械")
             return
         }
-        if (GunRegistry.ammo(ammoId) == null) {
+        val ammo = GunRegistry.ammo(ammoId)
+        if (ammo == null) {
             sender.sendComponent(
                 "<#E08A98>没有这个子弹 ID：<#EFDF8F>$ammoId " +
                     "<#A9B4C3>（先用 <#EFDF8F>/ctt gun info <#A9B4C3>确认已加载的 ammo）"
             )
             return
         }
+        // 口径不符的子弹写进去能直接打出来（开火只认 magAmmo 里的 ID），
+        // 卸弹匣时还会把错口径子弹塞进弹匣物品，污染后续的压弹 / 退弹。
+        if (!ammo.caliber.equals(gun.caliber, ignoreCase = true)) {
+            sender.sendComponent(
+                "<#E08A98>口径不符：子弹 <#EFDF8F>${ammo.caliber}<#E08A98>，枪械 <#EFDF8F>${gun.caliber}"
+            )
+            return
+        }
         GunInstance.ensureDefaults(item, gun)
-        val written = GunInstance.setMagAmmo(item, ammoId, count)
+        // 没装弹匣时写 magAmmo 会造出「无弹匣却有子弹」的状态，装上弹匣后这些子弹凭空并入；
+        // 超过弹匣容量的部分卸弹匣时会被原样带进弹匣物品（超容）。
+        val current = GunInstance.read(item)
+        val mag = GunRegistry.mag(current?.mag)
+        if (current == null || current.mag.isEmpty() || mag == null) {
+            sender.sendComponent("<#E08A98>枪上没有（有效的）弹匣，先装上弹匣再 fill")
+            return
+        }
+        val clamped = count.coerceAtMost(mag.capacity)
+        if (clamped < count) {
+            sender.sendComponent("<#DFBD7C>弹匣容量只有 ${mag.capacity} 发，已按容量写入")
+        }
+        val written = GunInstance.setMagAmmo(item, ammoId, clamped)
         if (written < 0) {
             sender.sendComponent("<#E08A98>写入弹匣失败（物品缺少 sertraline_data.gun 段）")
             return

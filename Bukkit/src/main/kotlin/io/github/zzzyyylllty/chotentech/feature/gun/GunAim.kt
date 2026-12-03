@@ -168,10 +168,38 @@ object GunAim {
             sendActionBar(player, "<#E08A98>正在出枪，无法瞄准")
             return
         }
+        // 换弹 / 拉栓 / 排障 / 卸弹匣读条中不能举镜：模型此时显示的是 reload / bolt，
+        // 以前照样进 ADS，玩家一边换弹一边放大视野、挂着减速，状态和画面对不上。
+        if (actionBlocksAds(player)) return
         val now = System.currentTimeMillis()
+        if (!state.ads && !hasHoldStamina(player)) {
+            // 体力耗尽时 tick 会立刻把瞄准退掉；不拦的话按住右键每 4 tick 重进一次，
+            // 视野在放大 / 还原之间来回闪，移速修饰符也跟着反复挂卸。
+            sendActionBar(player, "<#E08A98>手部体力耗尽，无法瞄准")
+            return
+        }
         state.adsHoldUntilMs = now + ADS_HOLD_GRACE_MS
         if (state.ads) return
         enterAds(player, gun)
+    }
+
+    /** 瞄准保持是否还有体力可扣（不扣体力的配置下恒为 true）。 */
+    private fun hasHoldStamina(player: Player): Boolean {
+        val perSecond = GunSettings.stamina.holdCostPerSecond * GunSettings.stamina.adsMultiplier
+        if (perSecond <= 0.0) return true
+        val data = player.getData() ?: return true
+        return data.handStamina > 0.0
+    }
+
+    /** 当前读条是否与瞄准互斥（检视 / 切模式这类短动作不算，不打断瞄准）。 */
+    fun actionBlocksAds(player: Player): Boolean = when (GunAction.snapshot(player)?.type) {
+        GunAction.ActionType.RELOAD,
+        GunAction.ActionType.RELOAD_FAST,
+        GunAction.ActionType.REMOVE_MAG,
+        GunAction.ActionType.BOLT,
+        GunAction.ActionType.FIX,
+        -> true
+        else -> false
     }
 
     /** 显式松开右键（能拿到松手信号时用；拿不到就靠 [tickHold] 超时）。 */
@@ -195,7 +223,12 @@ object GunAim {
             return
         }
         // 手持已经不是这把枪（被换走 / 丢出）时立刻退出
-        if (!holdingGun) setAds(player, false)
+        if (!holdingGun) {
+            setAds(player, false)
+            return
+        }
+        // 瞄准中起了换弹 / 拉栓读条（Q、菜单、右键拉栓）：退出瞄准，还原视野与移速
+        if (actionBlocksAds(player)) setAds(player, false)
     }
 
     private fun enterAds(player: Player, gun: GunData) {
@@ -204,7 +237,8 @@ object GunAim {
         // 避免这里和 setAds 各写一份、以后只改了一边。
         setAds(player, true)
         val zoomText = fmt(adsZoom(gun, player.inventory.itemInMainHand))
-        sendActionBar(player, "<#8FD4A6>进入瞄准 <#A9B4C3>| <#EFDF8F>${zoomText}x")    }
+        sendActionBar(player, "<#8FD4A6>进入瞄准 <#A9B4C3>| <#EFDF8F>${zoomText}x")
+    }
 
     /**
      * 这把枪的缩放倍数：`gun.usage.zoom`（YAML 可选），缺省回落到全局 `scope.zoom`。
@@ -301,7 +335,8 @@ object GunAim {
      */
     fun reset(player: Player) {
         ThermalManager.clear(player)
-        GunStateManager.existing(player)?.let {
+        val state = GunStateManager.existing(player)
+        state?.let {
             it.ads = false
             it.adsTicks = 0
             it.adsHoldUntilMs = 0L
@@ -310,8 +345,10 @@ object GunAim {
         GunZoom.clear(player)
         GunModel.release(player)
         GunNameplate.forget(player)
-        // 不手持枪械就不该继续显示「耐久 / 体力」那一行：ActionBar 不会自己消失
-        GunHud.clear(player)
+        // 不手持枪械就不该继续显示「耐久 / 体力」那一行：ActionBar 不会自己消失。
+        // 只在本来有持枪状态时清：换世界 / 死亡对所有玩家都会走到这里，
+        // 无条件发空 ActionBar 会把别的插件正在显示的那一行抹掉。
+        if (state != null) GunHud.clear(player)
     }
 
     // ==================== 移速 ====================
@@ -338,6 +375,18 @@ object GunAim {
         try {
             val multiplier = effectiveMoveMultiplier()
             val amount = multiplier - 1.0
+
+            // 已经挂着同数值的减速就什么都不做：[refreshWalkSpeed] 每秒都会调到这里，
+            // 以前每秒「删 + 加」一次，白发一个属性同步包，还要遍历一遍全部修饰符。
+            if (ads && multiplier < 0.999) {
+                val existing = attribute.modifiers.firstOrNull { it.key == MOVE_MODIFIER_KEY }
+                if (existing != null &&
+                    existing.operation == AttributeModifier.Operation.MULTIPLY_SCALAR_1 &&
+                    kotlin.math.abs(existing.amount - amount) < 1e-9
+                ) {
+                    return
+                }
+            }
 
             // 先清（含历史遗留），再按需添加 —— 顺序很重要，绝不能只加不清
             removeOurModifiers(attribute, amount)
