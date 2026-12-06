@@ -59,8 +59,12 @@ data class PlayerData (
     var achievements: LinkedHashMap<String, AchievementProgress> = linkedMapOf(),
     // key: global 或 base idef (ALP/BET/...), value: slot -> serialized item
     var warehouseContents: LinkedHashMap<String, LinkedHashMap<Int, String>> = linkedMapOf(),
+    // 本存档的托运单；运输中与待签收的物品都占用目标邮递仓库容量。
+    var postalShipments: LinkedHashMap<String, io.github.zzzyyylllty.chotentech.function.postal.PostalShipment> = linkedMapOf(),
     // 已发放过初始物资的基地 idef(一次性标记,搬空仓库也不会再发)
     var grantedStartItems: HashSet<String> = hashSetOf(),
+    // 远程签收过邮递物资的基地：不应被误判为初始物资已经发放。
+    var postalReceivedBases: HashSet<String> = hashSetOf(),
     // 安全箱 (塔科夫式)：slot -> serialized item，死亡不掉落
     var secureContainer: LinkedHashMap<Int, String> = linkedMapOf(),
     // 背包物品：slot -> serialized item（profile独立）
@@ -186,7 +190,9 @@ data class PlayerData (
         if (exploreredNoclips == null) exploreredNoclips = linkedMapOf()
         if (achievements == null) achievements = linkedMapOf()
         if (warehouseContents == null) warehouseContents = linkedMapOf()
+        if (postalShipments == null) postalShipments = linkedMapOf()
         if (grantedStartItems == null) grantedStartItems = hashSetOf()
+        if (postalReceivedBases == null) postalReceivedBases = hashSetOf()
         if (secureContainer == null) secureContainer = linkedMapOf()
         if (inventoryContents == null) inventoryContents = mutableMapOf()
         if (insuredItems == null) insuredItems = linkedMapOf()

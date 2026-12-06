@@ -20,6 +20,23 @@ data class FriendRequest(
     val requester: UUID
 )
 
+internal fun importLegacyFriends(
+    friends: Collection<String>,
+    readFriends: () -> MutableSet<String>,
+    save: () -> Unit,
+    invalidate: () -> Unit,
+) {
+    if (readFriends().addAll(friends)) {
+        try {
+            save()
+        } catch (e: Exception) {
+            // Do not let an uncommitted in-memory add suppress the next import attempt.
+            invalidate()
+            throw e
+        }
+    }
+}
+
 object FriendManager {
 
     /** target UUID → set of pending friend requests (in-memory) */
@@ -130,12 +147,14 @@ object FriendManager {
                     runCatching { UUID.fromString(it) }.getOrNull()
                 }
                 if (list.isEmpty()) continue
-                val shared = ProfileManager.getSharedData(key)
-                if (shared.friends.addAll(list.map { it.toString() })) {
-                    ProfileManager.saveSharedData(key)
-                }
+                importLegacyFriends(
+                    friends = list.map { it.toString() },
+                    readFriends = { ProfileManager.getSharedData(key).friends },
+                    save = { ProfileManager.saveSharedData(key) },
+                    invalidate = { ProfileManager.releaseSharedData(key) },
+                )
             }
-            file.delete()
+            check(file.delete()) { "friends.yml could not be removed after migration" }
             devLog("<#A9B4C3>[Friend] 已将 friends.yml 迁移到数据库")
         } catch (e: Exception) {
             devLog("<#EFDF8F>[Friend] friends.yml 迁移失败: ${e.message}")

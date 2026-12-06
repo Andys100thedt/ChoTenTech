@@ -149,6 +149,7 @@ object BaseManager {
         val base = baseMap[idef] ?: return false
         data.warehouseContents.remove(idef)
         data.grantedStartItems.remove(idef)
+        data.postalReceivedBases.remove(idef)
         if (player != null && base.enable) {
             grantBaseStartItems(player, data, idef)
         }
@@ -159,6 +160,7 @@ object BaseManager {
     fun resetAllWarehouses(player: Player?, data: PlayerData) {
         data.warehouseContents.clear()
         data.grantedStartItems.clear()
+        data.postalReceivedBases.clear()
         if (player != null) {
             grantAutoStartItems(player, data)
         }
@@ -169,33 +171,39 @@ object BaseManager {
         val items = BaseStartItemsConfig.getStartItems(idef)
         if (items.isEmpty()) return
         val contents = data.warehouseContents.getOrPut(idef) { linkedMapOf() }
-        // 已有发放标记,或仓库非空(旧档迁移:视为已发放)则跳过并补标记,防止搬空仓库后重复发放
-        if (idef in data.grantedStartItems || contents.isNotEmpty()) {
-            if (data.grantedStartItems.add(idef)) {
-                DataManager.saveData(player)
-            }
+        val postalOnly = idef in data.postalReceivedBases && idef !in data.grantedStartItems
+        // A remote delivery is not evidence that a starter package was already granted.
+        if (idef in data.grantedStartItems || (contents.isNotEmpty() && !postalOnly)) {
+            if (data.grantedStartItems.add(idef)) DataManager.saveData(player)
             return
         }
 
         val maxSlots = WarehouseConfig.getMaxSlots(player, idef)
-        var slot = 1
+        val templates = mutableListOf<Pair<ItemStack, Int>>()
         for ((itemId, amount) in items) {
-            val template = resolveStartItem(player, itemId) ?: continue
-            val maxStack = template.maxStackSize
-            var remaining = amount
-            while (remaining > 0 && slot <= maxSlots) {
-                val stackSize = minOf(remaining, maxStack)
-                val stack = template.clone().apply { this.amount = stackSize }
-                val serialized = ItemSerializer.serializeNbt(stack) ?: break
-                contents[slot] = serialized
-                slot++
-                remaining -= stackSize
+            val template = resolveStartItem(player, itemId)
+            if (template == null) {
+                if (postalOnly) return // Do not consume an entitlement whose complete cargo cannot be built.
+                continue
             }
-            if (slot > maxSlots) break
+            templates += template to amount
         }
-
-        if (slot > 1) {
+        val allocations = StarterPackageSlots.allocate(
+            maxSlots, contents.keys, templates.map { (template, amount) -> amount to template.maxStackSize },
+            requireAll = postalOnly,
+        ) ?: run {
+            player.sendComponent("<#EFDF8F>基地初始物资尚未发放，请先腾出仓库空间，再加入基地领取。")
+            return
+        }
+        val additions = linkedMapOf<Int, String>()
+        for (allocation in allocations) {
+            val stack = templates[allocation.entryIndex].first.clone().apply { amount = allocation.amount }
+            additions[allocation.slot] = ItemSerializer.serializeNbt(stack) ?: return
+        }
+        if (additions.isNotEmpty()) {
+            contents.putAll(additions)
             data.grantedStartItems.add(idef)
+            data.postalReceivedBases.remove(idef)
             DataManager.saveData(player)
             player.sendComponent("<#DFBD7C>■ <#EFDF8F>基地仓库已放入初始物资,打开仓库查看")
         }

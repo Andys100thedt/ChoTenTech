@@ -51,6 +51,9 @@ object ProfileManager {
     /** 档案加载 miss 的负数缓存(固定短 TTL):占位符反复查询不存在档案时不再逐次查库 */
     private val profileMissCache = TTLCache<String, Unit>(MISS_CACHE_TTL)
 
+    /** A synchronous transactional-domain write invalidates any older queued autosave snapshot. */
+    private val profileSaveCoordinator = ProfileSaveCoordinator()
+
     /** profile 表 cid -> uuid 索引:CID 占用探测(isCIDTaken)避免每次 findOne 发起 DB 连接 */
     private val profileCidIndex = ConcurrentHashMap<String, String>()
 
@@ -135,105 +138,85 @@ object ProfileManager {
      * The old row becomes profile_id="1" in player_profiles, with shared fields extracted.
      */
     fun migrateOldData(uuid: String) {
-        if (migrated.contains(uuid)) return
-        // Check if old data exists
-        val oldData = try {
-            io.github.zzzyyylllty.chotentech.data.DataManager.getRawDataByUUID(uuid)
-        } catch (_: Exception) { null }
-
-        if (oldData.isNullOrBlank()) {
-            migrated.add(uuid)
-            return
-        }
-
-        // Check if already migrated (has profiles)
-        if (getProfileInfos(uuid).isNotEmpty()) {
-            migrated.add(uuid)
-            devLog("[ProfileManager] Data already migrated for $uuid, skipping")
-            return
-        }
-
-        try {
-            val pData: PlayerData = jsonUtils.fromJson(oldData, PlayerData::class.java)
-
-            // Create profile data without shared fields (BEFORE sharedData so we can use its CID)
-            val profileData = pData.copy(
-                profileId = "1",
-                profileName = "Default",
-                tape = 0L,
-                ltoken = 0L,
-                ptoken = 0L,
-                achievements = linkedMapOf(),
-                cosmetics = mutableMapOf()
-            )
-            val profileJson = jsonUtils.toJson(profileData, PlayerData::class.java)
-
-            // Save shared data (with CID from profile)
-            val sharedData = SharedData(
-                activeProfileId = "1",
-                tape = pData.tape,
-                ltoken = pData.ltoken,
-                ptoken = pData.ptoken,
-                achievements = pData.achievements,
-                cosmetics = pData.cosmetics,
-                cid = profileData.cid     // 迁移 CID 到共享数据
-            )
-
-            // Insert into player_profiles
-            profileMapper.insert(PlayerProfileRow().also {
-                it.uuid = uuid
-                it.profileId = "1"
-                it.profileName = "Default"
-                it.cid = profileData.cid.id.toString()
-                it.cidType = profileData.cid.type
-                it.createTime = profileData.createTime
-                it.data = profileJson
-            })
-
-            // Save shared data
-            val sharedJson = jsonUtils.toJson(sharedData, SharedData::class.java)
-            sharedMapper.insert(PlayerSharedRow().also {
-                it.uuid = uuid
-                it.data = sharedJson
-            })
-
-            migrated.add(uuid)
-            refreshProfileInfos(uuid)
-            devLog("[ProfileManager] Data migrated for $uuid")
-        } catch (e: Exception) {
-            devLog("[ProfileManager] Migration failed for $uuid: ${e.message}")
+        profileSaveCoordinator.withLock(uuid) {
+            if (migrated.contains(uuid)) return@withLock
+            try {
+                ensureSchema()
+                migrateLegacyProfile(
+                    // Archived profiles count too: never resurrect an archived legacy profile.
+                    hasProfile = { hasAnyProfileInDB(uuid) },
+                    readShared = { sharedMapper.findById(uuid)?.data },
+                    readLegacy = {
+                        // Only an absent row is a new player. Blank/malformed records fail preparation.
+                        io.github.zzzyyylllty.chotentech.data.DataManager.getRawDataByUUID(uuid)
+                    },
+                    expectedUuid = uuid,
+                    importAuthorized = {
+                        uuid in config.getStringList("profile.legacy-shared-import-authorized-uuids")
+                    },
+                    writeShared = { json ->
+                        profileSaveCoordinator.withSharedWrite(uuid) {
+                            try {
+                                sharedMapper.insertOrUpdate(PlayerSharedRow().also {
+                                    it.uuid = uuid
+                                    it.data = json
+                                }) { "uuid" eq uuid }
+                            } finally {
+                                // A failed response can follow a committed write; retry from the DB marker.
+                                sharedDataMap.remove(uuid)
+                            }
+                        }
+                    },
+                    writeProfile = { prepared ->
+                        val profileData = prepared.profile
+                        check(profileData.uuid == uuid) { "Legacy player UUID does not match its row" }
+                        profileSaveCoordinator.withProfileWrite(uuid, "1") {
+                            profileMapper.insert(PlayerProfileRow().also {
+                                it.uuid = uuid
+                                it.profileId = "1"
+                                it.profileName = "Default"
+                                it.cid = profileData.cid.id.toString()
+                                it.cidType = profileData.cid.type
+                                it.createTime = profileData.createTime
+                                it.data = prepared.profileJson
+                            })
+                        }
+                    },
+                )
+                refreshProfileInfos(uuid)
+                // Only a completely successful attempt may suppress the next migration check.
+                migrated.add(uuid)
+            } catch (e: Exception) {
+                devLog("[ProfileManager] Migration failed for $uuid: ${e.message}")
+                throw IllegalStateException("旧存档迁移失败，已停止加载以保护原有进度。", e)
+            }
         }
     }
 
     // ==================== Shared Data ====================
 
-    fun getSharedData(uuid: String): SharedData {
-        sharedDataMap[uuid]?.let { return it }
-
-        // Try to load from DB
+    fun getSharedData(uuid: String): SharedData = profileSaveCoordinator.withLock(uuid) {
+        // Friend lookups may precede login. Complete legacy migration before exposing shared assets.
+        migrateOldData(uuid)
+        sharedDataMap[uuid]?.let { return@withLock it }
         val json = sharedMapper.findById(uuid)?.data
-
-        val shared = if (json != null) {
-            try {
-                jsonUtils.fromJson(json, SharedData::class.java).normalize()
-            } catch (_: Exception) {
-                SharedData()
-            }
-        } else {
+        val shared = if (json != null) readSharedData(json) else {
+            check(!hasAnyProfileInDB(uuid)) { "Existing profiles have no shared data; manual recovery is required" }
             SharedData()
         }
         sharedDataMap[uuid] = shared
-        return shared
+        shared
     }
 
     fun saveSharedData(uuid: String) {
-        val shared = sharedDataMap[uuid] ?: return
-        val json = jsonUtils.toJson(shared, SharedData::class.java)
-
-        sharedMapper.insertOrUpdate(PlayerSharedRow().also {
-            it.uuid = uuid
-            it.data = json
-        }) { "uuid" eq uuid }
+        profileSaveCoordinator.withSharedWrite(uuid) {
+            val shared = sharedDataMap[uuid] ?: return@withSharedWrite
+            val json = jsonUtils.toJson(shared, SharedData::class.java)
+            sharedMapper.insertOrUpdate(PlayerSharedRow().also {
+                it.uuid = uuid
+                it.data = json
+            }) { "uuid" eq uuid }
+        }
     }
 
     fun releaseSharedData(uuid: String) {
@@ -326,29 +309,27 @@ object ProfileManager {
         return data
     }
 
-    /** Save a profile's PlayerData to DB (shared fields are NOT saved here) */
     fun saveProfileData(uuid: String, profileId: String, data: PlayerData) {
-        val json = jsonUtils.toJson(data, PlayerData::class.java)
-        val info = getProfileInfos(uuid).find { it.profileId == profileId }
+        profileSaveCoordinator.withProfileWrite(uuid, profileId) {
+            val json = jsonUtils.toJson(data, PlayerData::class.java)
+            val info = getProfileInfos(uuid).find { it.profileId == profileId }
 
-        profileMapper.insertOrUpdate(PlayerProfileRow().also {
-            it.uuid = uuid
-            it.profileId = profileId
-            it.profileName = info?.profileName ?: data.profileName
-            it.cid = data.cid.id.toString()
-            it.cidType = data.cid.type
-            it.createTime = data.createTime
-            it.data = json
-        }) { "uuid" eq uuid and ("profile_id" eq profileId) }
-        // 深拷贝入缓存:调用方(常为 playerDataMap 活对象)与缓存解耦,避免共享可变集合引用
-        // 被异步读取方并发访问(CME/半更新读取)
-        runCatching { jsonUtils.fromJson(json, PlayerData::class.java) }.getOrNull()
-            ?.let { profileDataCache.put(profileCacheKey(uuid, profileId), it) }
-        profileMissCache.remove(profileCacheKey(uuid, profileId))
-        // cid 列已写入,同步内存索引并清除负数缓存,保证 isCIDTaken 不再查库
-        if (data.cid.id != 0L) {
-            profileCidIndex[data.cid.id.toString()] = uuid
-            profileCidMissCache.remove(data.cid.id.toString())
+            profileMapper.insertOrUpdate(PlayerProfileRow().also {
+                it.uuid = uuid
+                it.profileId = profileId
+                it.profileName = info?.profileName ?: data.profileName
+                it.cid = data.cid.id.toString()
+                it.cidType = data.cid.type
+                it.createTime = data.createTime
+                it.data = json
+            }) { "uuid" eq uuid and ("profile_id" eq profileId) }
+            runCatching { jsonUtils.fromJson(json, PlayerData::class.java) }
+                .getOrNull()?.let { profileDataCache.put(profileCacheKey(uuid, profileId), it) }
+            profileMissCache.remove(profileCacheKey(uuid, profileId))
+            if (data.cid.id != 0L) {
+                profileCidIndex[data.cid.id.toString()] = uuid
+                profileCidMissCache.remove(data.cid.id.toString())
+            }
         }
     }
 
@@ -613,15 +594,7 @@ object ProfileManager {
     }
 
     /** Strip shared fields FROM PlayerData (for saving to profile DB) */
-    fun stripSharedFields(data: PlayerData): PlayerData {
-        return data.copy(
-            tape = 0L,
-            ltoken = 0L,
-            ptoken = 0L,
-            achievements = linkedMapOf(),
-            cosmetics = mutableMapOf()
-        )
-    }
+    fun stripSharedFields(data: PlayerData): PlayerData = stripLegacySharedFields(data)
 
     /** Sync shared fields from PlayerData TO SharedData */
     fun syncToSharedData(uuid: String, data: PlayerData) {
@@ -1014,38 +987,50 @@ object ProfileManager {
             stripped.attributeModifiers = AttributeManager.getPlayerPersistentData(UUID.fromString(uuid)).modifiers
             profileJson = jsonUtils.toJson(stripped, PlayerData::class.java)
         }
-
-        // ---- 主线程:DB 写入(引用校验与写库原子) ----
-        submit {
-            if (playerDataMap[uuid] !== data) return@submit
-            try {
-                sharedMapper.insertOrUpdate(PlayerSharedRow().also {
-                    it.uuid = uuid
-                    it.data = sharedJson
-                }) { "uuid" eq uuid }
-
-                if (stripped != null && profileJson != null) {
-                    profileMapper.insertOrUpdate(PlayerProfileRow().also {
-                        it.uuid = uuid
-                        it.profileId = profileId
-                        it.profileName = profileName
-                        it.cid = cid
-                        it.cidType = cidType
-                        it.createTime = createTime
-                        it.data = profileJson
-                    }) { "uuid" eq uuid and ("profile_id" eq profileId) }
-                    // 深拷贝入缓存:与活数据解耦,异步读取方(getDataByCID/占位符)不会并发读共享集合
-                    runCatching { jsonUtils.fromJson(profileJson, PlayerData::class.java) }.getOrNull()
-                        ?.let { profileDataCache.put(profileCacheKey(uuid, profileId), it) }
-                    profileMissCache.remove(profileCacheKey(uuid, profileId))
+        val snapshot = profileSaveCoordinator.capture(uuid, profileId)
+        try {
+            submit {
+                try {
+                    profileSaveCoordinator.writePending(
+                        uuid = uuid,
+                        snapshot = snapshot,
+                        isActive = { playerDataMap[uuid] === data },
+                        writeShared = {
+                            sharedMapper.insertOrUpdate(PlayerSharedRow().also {
+                                it.uuid = uuid
+                                it.data = sharedJson
+                            }) { "uuid" eq uuid }
+                        },
+                        writeProfile = {
+                            if (stripped != null && profileJson != null) {
+                                profileMapper.insertOrUpdate(PlayerProfileRow().also {
+                                    it.uuid = uuid
+                                    it.profileId = profileId
+                                    it.profileName = profileName
+                                    it.cid = cid
+                                    it.cidType = cidType
+                                    it.createTime = createTime
+                                    it.data = profileJson
+                                }) { "uuid" eq uuid and ("profile_id" eq profileId) }
+                                runCatching { jsonUtils.fromJson(profileJson, PlayerData::class.java) }.getOrNull()
+                                    ?.let { profileDataCache.put(profileCacheKey(uuid, profileId), it) }
+                                profileMissCache.remove(profileCacheKey(uuid, profileId))
+                            }
+                        },
+                    )
+                } catch (e: Exception) {
+                    profileSaveCoordinator.finish(uuid, snapshot)
+                    devLog("[ProfileManager] 自动保存失败 $uuid: ${e.message}")
                 }
-            } catch (e: Exception) {
-                devLog("[ProfileManager] 自动保存失败 $uuid: ${e.message}")
             }
+        } catch (e: Exception) {
+            profileSaveCoordinator.finish(uuid, snapshot)
+            throw e
         }
     }
 
     fun releaseAll(uuid: String) {
+        profileSaveCoordinator.release(uuid)
         sharedDataMap.remove(uuid)
         profileInfoMap.remove(uuid)
         val prefix = "$uuid:"

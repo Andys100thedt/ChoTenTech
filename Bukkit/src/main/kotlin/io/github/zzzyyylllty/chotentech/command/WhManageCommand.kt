@@ -168,7 +168,7 @@ object WhManageCommand {
             return
         }
         val data = try {
-            jsonUtils.fromJson(raw, PlayerData::class.java)
+            jsonUtils.fromJson(raw, PlayerData::class.java)?.normalize()
         } catch (_: Exception) {
             sender.sendComponent("<#E08A98>玩家 $playerName 数据解析失败！")
             return
@@ -205,7 +205,7 @@ object WhManageCommand {
         // 离线：从数据库读取
         val raw = DataManager.getRawDataByName(playerName) ?: return null
         return try {
-            jsonUtils.fromJson(raw, PlayerData::class.java)
+            jsonUtils.fromJson(raw, PlayerData::class.java)?.normalize()
         } catch (_: Exception) {
             null
         }
@@ -231,7 +231,7 @@ object WhManageCommand {
             return
         }
         val data = try {
-            jsonUtils.fromJson(raw, PlayerData::class.java)
+            jsonUtils.fromJson(raw, PlayerData::class.java)?.normalize()
         } catch (_: Exception) {
             ChoTenTech.consoleSender.sendComponent("<#E08A98>玩家 $playerName 数据解析失败！")
             return

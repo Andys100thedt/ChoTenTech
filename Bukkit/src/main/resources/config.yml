@@ -72,6 +72,77 @@ warehouse:
       title: "Alpha基地仓库"
       max-total-slots: 63
 
+# 仓库邮递（同一玩家、同一存档的基地间运输）
+warehouse-postal:
+  enabled: true
+  # 每个目标基地独立容量；运输中和已送达未签收物品均占用，按源仓库整格计数。
+  default-slots: 18
+  max-total-slots: 54
+  expansions:
+    default:
+      vip:
+        permission: "chotentech.postal.vip"
+        slots: 9
+      vip-plus:
+        permission: "chotentech.postal.vip-plus"
+        slots: 18
+    # ALP:
+    #   extra:
+    #     permission: "chotentech.postal.alp-extra"
+    #     slots: 9
+  # 基地独立覆盖，结构同 warehouse.base。
+  base: {}
+  # 目标基地 faction -> 内置存档货币。未配置的阵营不提供目的地。
+  # 支持 money / point，均与仓库、托运单一起保存在同一存档行。
+  factions:
+    MEG: money
+    BNTG: point
+  currencies:
+    money:
+      base-fee: 5000
+    point:
+      base-fee: 500
+  # 单个物品额外邮费（乘以整格物品数量），ID 价格优先，其次 sertraline_tier 品质。
+  # 无匹配 ID 价格且无匹配品质价格时禁止托运。no-storage-transfer val 存在时始终禁止。
+  # 填充了物品的容器/收纳袋/自定义背包需要先清空，以免绕过内部物品限制。
+  # 枪械需卸下配件、弹匣并退净弹药；弹匣需退净子弹，原版弩需取出投射物，再分别托运。
+  # ID 和品质费用可分别配置各货币；0 表示该物品免额外费。
+  items: {}
+  # 示例：
+  # items:
+  #   'example:item':
+  #     money: 100
+  #     point: 10
+  qualities:
+    E: { money: 10, point: 1 }
+    D: { money: 20, point: 2 }
+    C: { money: 50, point: 5 }
+    B: { money: 100, point: 10 }
+    A: { money: 200, point: 20 }
+    S: { money: 500, point: 50 }
+    P: { money: 1000, point: 100 }
+    PP: { money: 2000, point: 200 }
+    PPP: { money: 5000, point: 500 }
+  delivery:
+    base-minutes: 30
+    included-slots: 5
+    extra-minutes-per-slot: 3
+  # 所有命中的权限叠加：倍率相乘，格数调整相加。
+  # delay-slot-adjustment 仅调整计时格数，不减少真实邮递容量占用。
+  permission-modifiers: {}
+  # 示例：
+  # permission-modifiers:
+  #   express:
+  #     permission: 'chotentech.postal.express'
+  #     fee-multiplier: 0.9
+  #     delay-multiplier: 0.5
+  #     delay-slot-adjustment: -2
+  overdue:
+    # 从到达时间起免费；超出后每开始一天收取一次原实付邮费的 daily-rate，向上取整。
+    free-days: 3
+    daily-rate: 0.1
+    max-rate: 1.0
+
 # 安全箱配置（塔科夫式，死亡不掉落）
 secure-container:
   # 格子数量
@@ -152,6 +223,10 @@ punishment:
 profile:
   # 每个玩家默认最大玩家档案数量（可通过权限 chotentech.profile.<数量> 扩展）
   max-profiles: 3
+  # 仅用于恢复：无任何档案、已有未标记共享行的旧玩家，需管理员先根据备份确认来源。
+  # 填入确认允许导入旧共享资产的玩家 UUID；保留好友/订阅/设置，仅替换旧资产并同行写迁移标记。
+  # 已有档案（包括归档）或标记已完成时不会重新导入；不要凭零余额自动批量授权。
+  legacy-shared-import-authorized-uuids: []
 
 # 音乐文件目录（插件启动时读取此目录下ogg文件解析时长，不存在则使用music-durations.yml）
 options:

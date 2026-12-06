@@ -50,6 +50,9 @@ data class SharedData(
 
     // 好友列表（跨 profile 共享，UUID 字符串集合，存入数据库）
     var friends: MutableSet<String> = mutableSetOf(),
+
+    // Committed atomically with imported legacy assets; row existence alone is not proof of migration.
+    var legacyProfileMigrated: Boolean = false,
 ) {
     /** Fill in null collection fields from Gson deserialization */
     fun normalize(): SharedData {
@@ -59,6 +62,10 @@ data class SharedData(
         if (unlockedEnds == null) unlockedEnds = mutableSetOf()
         if (subscriptions == null) subscriptions = mutableMapOf()
         if (settings == null) settings = PlayerSettings()
+        if (settings.values == null) settings = PlayerSettings()
+        if (activeRanks == null) activeRanks = mutableMapOf()
+        if (activeProfileId == null) activeProfileId = "1"
+        if (cid == null) cid = IDData(0L, "NORMAL")
         if (friends == null) friends = mutableSetOf()
         return this
     }

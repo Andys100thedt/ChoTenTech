@@ -135,7 +135,7 @@ class WarehouseMenu {
 
             set('C', guiItem(XMaterial.COMPASS, "<#84D1CB><bold>菜单", listOf("<!i> <#EFDF8F>点击 <#8FD4A6>打开菜单"), model = "kangelitem:void"))
             set('-', guiItem(XMaterial.COMPASS, "<#84D1CB><bold> ", listOf("<!i> <#6E7A8C>这里什么都没有"), model = "kangelitem:void"))
-            set('D', guiItem(XMaterial.COMPASS, "<#84D1CB><bold> ", listOf("<!i> <#6E7A8C>这里什么都没有"), model = "kangelitem:void"))
+            set('D', guiItem(XMaterial.MINECART, "<#84D1CB><bold>仓库邮递", listOf("<!i><#A9B4C3>点击托运物品 / 远程签收")))
 
             onBuild { _, inv ->
                 loadPage(inv)
@@ -193,6 +193,11 @@ class WarehouseMenu {
                     'D' -> {
                         event.isCancelled = true
                         event.clicker.playSound(event.clicker.location, Sound.UI_BUTTON_CLICK, 1f, 1f)
+                        if (event.clickType == ClickType.CLICK && event.clickEvent().isLeftClick && !event.clickEvent().isShiftClick) {
+                            // Close first: onClose flushes the live page before postal snapshots are read.
+                            event.clicker.closeInventory()
+                            PostalMenu().open(event.clicker, baseIdef)
+                        }
                     }
                     '-' -> {
                         // 填充格：禁止交互
