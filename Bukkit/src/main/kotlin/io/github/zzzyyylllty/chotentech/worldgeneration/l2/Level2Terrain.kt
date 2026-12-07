@@ -10,6 +10,7 @@ import org.bukkit.block.data.BlockData
 import org.bukkit.block.data.Bisected
 import org.bukkit.block.data.Directional
 import org.bukkit.block.data.Lightable
+import org.bukkit.block.data.MultipleFacing
 import org.bukkit.block.data.Orientable
 import org.bukkit.block.data.Rail
 import org.bukkit.block.data.type.Lantern
@@ -25,15 +26,13 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
     private val baseX = chunkX * 16
     private val baseZ = chunkZ * 16
     private val layout = Level2Layout(seed)
-    private val halo = Array(20) { x ->
-        Array(20) { z -> layout.column(baseX + x - 2, baseZ + z - 2) }
+    private val halo = Array(18) { x ->
+        Array(18) { z -> layout.column(baseX + x - 1, baseZ + z - 1) }
     }
     private val directional = HashMap<Pair<Material, BlockFace>, BlockData>()
     private val oriented = HashMap<Pair<Material, Axis>, BlockData>()
     private val railData = HashMap<Rail.Shape, BlockData>()
     private val stairData = HashMap<Pair<Material, BlockFace>, BlockData>()
-    private val pipes = HashMap<Boolean, BlockData>()
-    private val workshopBays = HashMap<Pair<Int, Int>, Boolean>()
     private var activeFloorY = 0
     private val hangingLantern by lazy { (Material.LANTERN.createBlockData() as Lantern).apply { isHanging = true } }
     private val hangingDripstone by lazy {
@@ -60,26 +59,37 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
         val ceilingLimit = if (level + 1 < LEVEL_COUNT) levelFloorY(level + 1) else TOP_ROOF_DECOR_Y
         for (x in 0..15) for (z in 0..15) {
             val column = column(x, z)
+            if (column.cave != null) {
+                generateCaveColumn(data, x, z, column.cave, level)
+                continue
+            }
             val wx = baseX + x
             val wz = baseZ + z
             val palette = paletteFor(column.region, level)
             val rail = column.space == Level2Space.RAILWAY
             val track = if (rail) trackShape(wx, wz) else null
             val ceiling = levelCeiling(column, level)
-            val floor = when {
-                rail -> railwayFloor(wx, wz, track != null, level)
-                column.space == Level2Space.DOORWAY && atRoomEntrance(x, z) -> Material.POLISHED_ANDESITE
-                column.region == Level2Region.CLAY -> sediment(palette.floor, wx, wz, 41 + level)
-                else -> pick(palette.floor, wx, wz, 41 + level)
-            }
-            data.setBlock(x, floorY, z, floor)
-            if (column.space == Level2Space.SOLID) {
-                for (y in floorY + 1 until floorY + ceiling + 2) {
-                    val material = if (y == floorY + 1 && column.region == Level2Region.PIPE) Material.STONE_BRICKS
-                        else pick(palette.wall, wx, wz, 42 + level * 11 + y)
-                    data.setBlock(x, y, z, material)
+            if (track != null) {
+                data.setBlock(x, floorY - 1, z, trackBed(wx, wz, level))
+                val block = railData.getOrPut(track) { (Material.RAIL.createBlockData() as Rail).apply { shape = track } }
+                data.setBlock(x, floorY, z, block)
+            } else {
+                val floor = when {
+                    rail -> highwayFloor(wx, wz, level)
+                    column.space == Level2Space.DOORWAY && atRoomEntrance(x, z) -> Material.POLISHED_ANDESITE
+                    column.region == Level2Region.CLAY -> sediment(palette.floor, wx, wz, 41 + level)
+                    else -> pick(palette.floor, wx, wz, 41 + level)
                 }
-                cap(data, x, floorY + ceiling + 2, z, ceilingLimit)
+                data.setBlock(x, floorY, z, floor)
+            }
+            if (column.space == Level2Space.SOLID) {
+                val wall = palette.wall[layout.wallPatch(wx, wz, level, palette.wall.size)]
+                val baseY = if (column.region == Level2Region.PIPE) {
+                    data.setBlock(x, floorY + 1, z, Material.STONE_BRICKS)
+                    floorY + 2
+                } else floorY + 1
+                // Keep the patch material all the way up the exposed face, even beside taller rooms.
+                data.setRegion(x, baseY, z, x + 1, ceilingLimit, z + 1, wall)
             } else {
                 val roof = when {
                     rail -> if (railDistance(wx, wz).mod(12) < 2) Material.POLISHED_DEEPSLATE else palette.roof.first()
@@ -95,8 +105,8 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
         for (x in 0..15) for (z in 0..15) {
             val column = column(x, z)
             when (column.space) {
-                Level2Space.SOLID, Level2Space.DOORWAY, Level2Space.STAIRWELL -> Unit
-                Level2Space.RAILWAY -> railway(data, x, z, levelCeiling(column, level), level)
+                Level2Space.SOLID, Level2Space.DOORWAY, Level2Space.STAIRWELL, Level2Space.CAVE -> Unit
+                Level2Space.RAILWAY -> railway(data, x, z, levelCeiling(column, level))
                 Level2Space.ROOM, Level2Space.CORRIDOR -> decorate(data, x, z, column, level, levelCeiling(column, level))
             }
         }
@@ -180,13 +190,33 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
             }
         }
 
-        // Guard drops beside stairs and on every exposed side of a landing.
-        // Keep two air blocks over every tread, including treads in the other flight.
-        for (face in directions) {
-            for (step in shaft[dx + face.modX to dz + face.modZ].orEmpty()) {
-                val railY = step.y + 1
-                if (steps.none { railY in it.y..it.y + 2 } && data.getType(x, railY, z) == Material.AIR) {
-                    data.setBlock(x, railY, z, Material.IRON_BARS)
+        // Include diagonal neighbours so two side guards cannot leave an open corner.
+        // Derive both ends' arms from the shaft plan, independent of placement order.
+        for (railY in stairGuardHeights(shaft, dx, dz)) {
+            if (data.getType(x, railY, z) != Material.AIR) continue
+            val bars = (Material.IRON_BARS.createBlockData() as MultipleFacing).apply {
+                for (face in directions) {
+                    setFace(face, railY in stairGuardHeights(shaft, dx + face.modX, dz + face.modZ))
+                }
+            }
+            data.setBlock(x, railY, z, bars)
+        }
+    }
+
+    private fun stairGuardHeights(
+        shaft: Map<Pair<Int, Int>, List<StairwellStep>>,
+        dx: Int,
+        dz: Int,
+    ): Set<Int> {
+        if (abs(dx) >= Level2Layout.STAIRWELL_RADIUS || abs(dz) >= Level2Layout.STAIRWELL_RADIUS) return emptySet()
+        val steps = shaft[dx to dz].orEmpty()
+        return buildSet {
+            for (ox in -1..1) for (oz in -1..1) {
+                if (ox == 0 && oz == 0) continue
+                for (step in shaft[dx + ox to dz + oz].orEmpty()) {
+                    val railY = step.y + 1
+                    // Preserve the block occupied by every tread and its two-block headroom.
+                    if (steps.none { railY in it.y..it.y + 2 }) add(railY)
                 }
             }
         }
@@ -231,397 +261,185 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
         else -> if (style == 2) Material.MUD_BRICKS else Material.PACKED_MUD
     }
 
-    private fun levelDetails(data: ChunkData, x: Int, z: Int, wx: Int, wz: Int, column: Level2Column, level: Int) {
-        if (column.core || column.space != Level2Space.CORRIDOR) return
-        val wall = wallSide(x, z, column.space) ?: return
-        if (layout.pick(wx, wz, 120 + level, 100) >= 7) return
-        when (level) {
-            0 -> data.setBlock(x, rel(2), z, oriented(Material.IRON_CHAIN, Axis.Y))
-            1 -> {
-                data.setBlock(x, rel(1), z, Material.COPPER_GRATE)
-                data.setBlock(x, rel(2), z, Material.CUT_COPPER)
-            }
-            else -> {
-                data.setBlock(x, rel(1), z, Material.MUD_BRICK_SLAB)
-                if (wall.modX != 0) data.setBlock(x, rel(2), z, Material.DRIPSTONE_BLOCK)
-            }
-        }
-    }
-
     private fun decorate(data: ChunkData, x: Int, z: Int, column: Level2Column, level: Int, ceiling: Int) {
-        if (column.roomUse == Level2RoomUse.EMPTY) return
         val wx = baseX + x
         val wz = baseZ + z
-        val wall = wallSide(x, z, column.space)
-        if (!column.core && wall != null) {
-            val northSouth = wall.modX != 0
-            val along = if (northSouth) wz else wx
-            val bayStart = along - along.mod(8)
-            val bay = if (northSouth) layout.pick(wx, bayStart, 60, 100) else layout.pick(bayStart, wz, 60, 100)
-            val segment = along.mod(8)
-            if (column.roomUse == Level2RoomUse.STORAGE) {
-                if (segment in 1..5 && bay < 76) storage(data, x, z, segment, bay)
-            } else if (column.roomUse == Level2RoomUse.OFFICE) {
-                if (segment in 1..6 && bay < 82) officeWall(data, x, z, wall, segment, bay)
-            } else if (column.roomUse == Level2RoomUse.UTILITY) {
-                if (segment in 1..6 && bay < 91) utilityWall(data, x, z, wall, segment, bay)
-            } else {
-                when (column.region) {
-                    Level2Region.PIPE -> if (bay < 89) {
-                        pipe(data, x, z, wall, bay, segment, ceiling)
-                        if (segment == 6 && bay >= 54) valve(data, x, z, wall)
-                    }
-                    Level2Region.DUST -> when {
-                        bay < 57 && segment < 6 -> machine(data, x, z, wall, segment, lit = false)
-                        bay in 57..74 && segment in 1..5 -> dustCollected(data, x, z, wall, segment, wx, wz)
-                    }
-                    Level2Region.INDUSTRIAL -> when {
-                        bay < 26 -> pipe(data, x, z, wall, bay, segment, ceiling)
-                        bay in 26..62 && segment < 6 -> machine(data, x, z, wall, segment, lit = bay < 31)
-                        bay in 63..88 && segment in 1..4 -> storage(data, x, z, segment, bay)
-                    }
-                    Level2Region.CLAY -> if (bay < 42 && segment < 5 && !column(x - wall.modX, z - wall.modZ).core) {
-                        clayWall(data, x, z, wall, segment)
-                    }
+        if (column.space == Level2Space.ROOM && layout.furnishingAt(wx, wz)) {
+            val part = layout.machineAt(wx, wz, level)
+            if (part != null) {
+                machine(data, x, z, part)
+            } else if (materialPile(data, x, z, wx, wz, level)) {
+                // The complete pile footprint is sampled in world coordinates.
+            } else if (layout.pick(wx, wz, 80 + level, 12) == 0) {
+                val furniture = when (column.roomUse) {
+                    Level2RoomUse.STORAGE -> if (layout.pick(wx, wz, 81, 3) == 0) Material.SPRUCE_PLANKS else Material.BARREL
+                    Level2RoomUse.OFFICE -> if (layout.pick(wx, wz, 81, 3) == 0) Material.BOOKSHELF else Material.CRAFTING_TABLE
+                    else -> null
                 }
+                if (furniture != null) data.setBlock(x, rel(1), z, furniture)
             }
-            if (wallAt(x - wall.modX, z - wall.modZ) &&
-                bay in 82..95 && segment == 4) fireEquipment(data, x, z, wall, wx, wz)
         }
 
-        when (column.roomUse) {
-            Level2RoomUse.STORAGE -> roomRacks(data, x, z, wx, wz, column.region)
-            Level2RoomUse.WORKSHOP -> workshop(data, x, z, wx, wz)
-            Level2RoomUse.OFFICE -> office(data, x, z, wx, wz)
-            Level2RoomUse.UTILITY -> utility(data, x, z, wx, wz)
-            else -> floorDetails(data, x, z, wx, wz, column)
-        }
-        cornerDetails(data, x, z, wx, wz, column)
-        levelDetails(data, x, z, wx, wz, column, level)
-
-        val ceilingLamp = column.core || wall != null ||
-            (column.space == Level2Space.ROOM && wx.mod(12) == 5 && wz.mod(12) == 5)
+        // Wall-side pipes hang overhead instead of occupying the narrow walking surface.
+        placePipe(data, x, z, level)
         val fixtureY = ceiling - 1
-        if (!data.getType(x, rel(fixtureY), z).isAir) return
-        val hasPower = layout.noise(wx, wz, 52, 64) > 0.43
-        val lightSpacing = when {
-            column.region == Level2Region.DUST -> 36
-            column.core -> 15
-            else -> 26
-        }
-        if (ceilingLamp && hasPower && layout.pick(wx, wz, 65, lightSpacing) == 0) {
-            if (column.region == Level2Region.CLAY)
-                hangLight(data, x, activeFloorY + fixtureY, z, lantern = true, supportY = activeFloorY + ceiling)
-            else data.setBlock(x, rel(ceiling), z, if (level == 1) Material.SEA_LANTERN else Material.END_ROD)
-        } else if (column.region == Level2Region.CLAY && fixtureY >= 4 &&
-            layout.noise(wx, wz, 7, 66) > 0.64 && layout.pick(wx, wz, 67, 10) == 0
-        ) {
+        if (fixtureY < 3 || data.getType(x, rel(fixtureY), z) != Material.AIR) return
+        val hasPower = layout.noise(wx, wz, 30, 64) > 0.35
+        val lightSpacing = if (column.region == Level2Region.DUST) 22 else 13
+        if (hasPower && layout.pick(wx, wz, 65 + level, lightSpacing) == 0) {
+            if (column.region == Level2Region.CLAY) hangLight(data, x, rel(fixtureY), z, lantern = true)
+            else data.setBlock(x, rel(ceiling), z, if (level == 1) Material.SEA_LANTERN else Material.PEARLESCENT_FROGLIGHT)
+        } else if (column.region == Level2Region.CLAY && fixtureY >= 4 && layout.pick(wx, wz, 67, 24) == 0) {
             data.setBlock(x, rel(fixtureY), z, hangingDripstone)
         }
     }
 
-    /** True only where the current column is the first clear row of the room interior. */
-    private fun wallAt(x: Int, z: Int): Boolean = wallSide(x, z, column(x, z).space) != null
+    /** Half-block ramps have at least three air blocks above every surface. */
+    private fun generateCaveColumn(data: ChunkData, x: Int, z: Int, cave: Level2CaveLayout.Cell, level: Int) {
+        val base = levelFloorY(level)
+        val wx = baseX + x
+        val wz = baseZ + z
+        val floorBlock = base + (cave.rise + 1) / 2
+        val material = if (layout.noise(wx, wz, 10, 340 + level) > 0.55) Material.PACKED_MUD else Material.STONE
+        data.setRegion(x, base, z, x + 1, floorBlock + 1, z + 1, material)
+        if (cave.rise % 2 != 0) data.setBlock(x, floorBlock, z, Material.STONE_SLAB)
+        val roofY = base + cave.roof
+        val roof = if (layout.noise(wx, wz, 12, 345 + level) > 0.6) Material.DRIPSTONE_BLOCK else Material.TERRACOTTA
+        data.setBlock(x, roofY, z, roof)
+        cap(data, x, roofY + 1, z, if (level + 1 < LEVEL_COUNT) levelFloorY(level + 1) else TOP_ROOF_DECOR_Y)
+        // Decorations hang from the ceiling; the cave route remains fully traversable.
+        if (roofY - floorBlock > 4) {
+            if (cave.chamber && layout.pick(wx, wz, 350 + level, 60) == 0) data.setBlock(x, roofY - 1, z, hangingDripstone)
+            else if (layout.pick(wx, wz, 355 + level, 100) == 0) hangLight(data, x, roofY - 1, z, lantern = true)
+        }
+    }
+
+    private fun materialPile(data: ChunkData, x: Int, z: Int, wx: Int, wz: Int, level: Int): Boolean {
+        if (column(x, z).roomUse == Level2RoomUse.EMPTY || column(x, z).roomUse == Level2RoomUse.OFFICE) return false
+        val gx = Math.floorDiv(wx, 5)
+        val gz = Math.floorDiv(wz, 5)
+        if (layout.pick(gx, gz, 360 + level, 3) != 0) return false
+        val dx = Math.floorMod(wx, 5)
+        val dz = Math.floorMod(wz, 5)
+        if (dx !in 1..3 || dz !in 1..3 || (dx == 3 && dz == 3)) return false
+        // Reject the whole patch if it intersects a machine or the reserved room perimeter.
+        for (px in 1..3) for (pz in 1..3) {
+            val ax = gx * 5 + px
+            val az = gz * 5 + pz
+            if (!layout.furnishingAt(ax, az) || layout.machineAt(ax, az, level) != null) return false
+        }
+        val wood = layout.pick(gx, gz, 365 + level, 2) == 0
+        val height = if (dx == 2 && dz == 2) 2 else 1
+        val material = if (wood) Material.SPRUCE_PLANKS else Material.COBBLED_DEEPSLATE
+        for (dy in 1..height) data.setBlock(x, rel(dy), z, material)
+        if ((dx + dz) % 2 == 0) data.setBlock(x, rel(height + 1), z,
+            if (wood) Material.SPRUCE_SLAB else Material.COBBLED_DEEPSLATE_SLAB)
+        return true
+    }
+
+    private data class PipeSite(val y: Int, val material: Material, val axis: Axis)
+
+    /** Query neighbours through the same rule so wall arms never point at missing pipe segments. */
+    private fun pipeSite(wx: Int, wz: Int, level: Int): PipeSite? {
+        val c = layout.column(wx, wz)
+        if (c.space !in listOf(Level2Space.CORRIDOR, Level2Space.ROOM, Level2Space.RAILWAY)) return null
+        val axis: Axis
+        val along: Int
+        val across: Int
+        if (c.space == Level2Space.RAILWAY) {
+            val northSouth = abs(wx) <= abs(wz)
+            across = if (northSouth) wx else wz
+            along = if (northSouth) wz else wx
+            if (across != -5 && across != 4) return null
+            axis = if (northSouth) Axis.Z else Axis.X
+        } else {
+            val wall = directions.firstOrNull { face -> layout.column(wx + face.modX, wz + face.modZ).space == Level2Space.SOLID } ?: return null
+            axis = if (wall.modX != 0) Axis.Z else Axis.X
+            along = if (axis == Axis.Z) wz else wx
+            across = if (axis == Axis.Z) wx else wz
+            if (layout.pick(Math.floorDiv(along, 18), across, 370 + level, 4) == 0) return null
+        }
+        val material = pipeMaterials[layout.pick(Math.floorDiv(along, 18), across, 375 + level, pipeMaterials.size)]
+        return PipeSite(levelFloorY(level) + levelCeiling(c, level) - 1, material, axis)
+    }
+
+    private fun placePipe(data: ChunkData, x: Int, z: Int, level: Int) {
+        val wx = baseX + x
+        val wz = baseZ + z
+        val site = pipeSite(wx, wz, level) ?: return
+        if (data.getType(x, site.y, z) != Material.AIR) return
+        val pipe = (site.material.createBlockData() as Wall).apply {
+            var connections = 0
+            for (face in directions) {
+                val neighbour = pipeSite(wx + face.modX, wz + face.modZ, level)
+                val connected = neighbour?.y == site.y
+                setHeight(face, if (connected) Wall.Height.LOW else Wall.Height.NONE)
+                if (connected) connections++
+            }
+            val along = if (site.axis == Axis.Z) wz else wx
+            isUp = connections != 2 || Math.floorMod(along, 7) == 0
+        }
+        data.setBlock(x, site.y, z, pipe)
+    }
 
     private fun atRoomEntrance(x: Int, z: Int): Boolean = directions.any { face ->
         column(x + face.modX, z + face.modZ).space == Level2Space.ROOM
     }
 
-    // Side fixtures can only occupy a wall-adjacent strip with two open blocks inward.
-    private fun wallSide(x: Int, z: Int, space: Level2Space): BlockFace? = directions.firstOrNull { face ->
-        column(x + face.modX, z + face.modZ).space == Level2Space.SOLID &&
-            (1..2).all { inward -> column(x - inward * face.modX, z - inward * face.modZ).space == space }
-    }
-
-    private fun pipe(data: ChunkData, x: Int, z: Int, wall: BlockFace, bay: Int, segment: Int, ceiling: Int) {
-        data.setBlock(x, rel(1), z, Material.STONE)
-        val axis = if (wall.modX != 0) Axis.Z else Axis.X
-        if (bay < 22) {
-            data.setBlock(x, rel(2), z, facing(Material.STONE_BRICK_STAIRS, wall))
-        } else if (bay < 54) {
-            val material = if (segment == 0 || segment == 4) Material.CHISELED_STONE_BRICKS else Material.POLISHED_BASALT
-            if (material == Material.POLISHED_BASALT) data.setBlock(x, rel(2), z, oriented(material, axis))
-            else data.setBlock(x, rel(2), z, material)
-        } else {
-            val northSouth = wall.modX != 0
-            val block = pipes.getOrPut(northSouth) {
-                (Material.COBBLESTONE_WALL.createBlockData() as Wall).apply {
-                    isUp = false
-                    for (face in directions) {
-                        val along = if (northSouth) face.modZ != 0 else face.modX != 0
-                        setHeight(face, if (along) Wall.Height.LOW else Wall.Height.NONE)
-                    }
-                }
-            }
-            data.setBlock(x, rel(2), z, block)
+    private fun machine(data: ChunkData, x: Int, z: Int, part: Level2MachinePart) {
+        val componentY = if (part.height == 1) 1 else 2
+        if (part.height > 1) data.setBlock(x, rel(1), z, Material.POLISHED_DEEPSLATE)
+        when (part.variant) {
+            0 -> data.setBlock(x, rel(componentY), z, facing(Material.BLAST_FURNACE, directions[part.facing]))
+            1 -> data.setBlock(x, rel(componentY), z, indicator)
+            2 -> data.setBlock(x, rel(componentY), z, Material.WAXED_OXIDIZED_COPPER_GRATE)
+            3 -> data.setBlock(x, rel(componentY), z, oriented(Material.POLISHED_BASALT, Axis.Y))
+            4 -> data.setBlock(x, rel(componentY), z, Material.CAULDRON)
+            else -> data.setBlock(x, rel(componentY), z, Material.IRON_BARS)
         }
-        if (ceiling >= 5 && bay >= 32) {
-            val conduit = if (segment == 0) Material.POLISHED_ANDESITE else Material.WAXED_WEATHERED_COPPER_CHAIN
-            if (segment == 0) data.setBlock(x, rel(ceiling - 1), z, conduit)
-            else data.setBlock(x, rel(ceiling - 1), z, oriented(conduit, axis))
+        if (part.height == 3) {
+            val cap = if (part.variant % 2 == 0) Material.TUFF_BRICK_SLAB else Material.WAXED_OXIDIZED_CUT_COPPER
+            data.setBlock(x, rel(3), z, cap)
         }
     }
 
-    private fun machine(data: ChunkData, x: Int, z: Int, wall: BlockFace, segment: Int, lit: Boolean) {
-        data.setBlock(x, rel(1), z, if (segment == 0 || segment == 5) Material.CAULDRON else Material.POLISHED_DEEPSLATE)
-        when (segment) {
-            0, 5 -> data.setBlock(x, rel(2), z, oriented(Material.POLISHED_BASALT, Axis.Y))
-            1 -> data.setBlock(x, rel(2), z, facing(Material.BLAST_FURNACE, wall.oppositeFace))
-            2 -> if (lit) data.setBlock(x, rel(2), z, indicator) else data.setBlock(x, rel(2), z, Material.REDSTONE_LAMP)
-            3 -> data.setBlock(x, rel(2), z, Material.WAXED_OXIDIZED_COPPER_GRATE)
-            4 -> data.setBlock(x, rel(2), z, Material.IRON_BARS)
-        }
-        data.setBlock(x, rel(3), z, if (segment in 1..4) Material.TUFF_BRICK_SLAB else Material.POLISHED_ANDESITE)
-    }
-
-    private fun workshop(data: ChunkData, x: Int, z: Int, worldX: Int, worldZ: Int) {
-        val offsetX = worldX.mod(16)
-        val offsetZ = worldZ.mod(16)
-        if (offsetX !in 5..10 || offsetZ !in 6..8) return
-        val startX = worldX - offsetX
-        val startZ = worldZ - offsetZ
-        val place = workshopBays.getOrPut(startX to startZ) {
-            layout.pick(startX, startZ, 63, 3) == 0 &&
-                (3..12).all { dx ->
-                    (4..10).all { dz -> layout.column(startX + dx, startZ + dz).roomUse == Level2RoomUse.WORKSHOP }
-                }
-        }
-        if (!place) return
-        when (offsetZ) {
-            6 -> machine(data, x, z, BlockFace.SOUTH, offsetX - 5, lit = offsetX == 7)
-            8 -> machine(data, x, z, BlockFace.NORTH, 10 - offsetX, lit = false)
-            else -> {
-                data.setBlock(x, rel(1), z, Material.POLISHED_DEEPSLATE)
-                data.setBlock(x, rel(2), z, Material.WAXED_OXIDIZED_CUT_COPPER)
-                data.setBlock(x, rel(3), z, Material.TUFF_BRICKS)
-            }
-        }
-    }
-
-    private fun storage(data: ChunkData, x: Int, z: Int, segment: Int, bay: Int) {
-        when {
-            segment == 1 || segment == 5 -> data.setBlock(x, rel(1), z, Material.SPRUCE_FENCE)
-            segment == 2 -> data.setBlock(x, rel(1), z, Material.BARREL)
-            segment == 3 -> {
-                data.setBlock(x, rel(1), z, Material.SPRUCE_PLANKS)
-                data.setBlock(x, rel(2), z, if (bay % 3 == 0) Material.SPONGE else Material.SPRUCE_PLANKS)
-            }
-            else -> {
-                data.setBlock(x, rel(1), z, Material.SPRUCE_SLAB)
-                if (segment == 4) data.setBlock(x, rel(2), z, Material.WAXED_OXIDIZED_CUT_COPPER)
-            }
-        }
-    }
-
-    private fun dustCollected(data: ChunkData, x: Int, z: Int, wall: BlockFace, segment: Int, wx: Int, wz: Int) {
-        when {
-            segment == 1 -> data.setBlock(x, rel(1), z, Material.CHIPPED_ANVIL)
-            segment == 2 -> data.setBlock(x, rel(1), z, Material.DEEPSLATE_TILES)
-            segment == 3 -> {
-                data.setBlock(x, rel(1), z, Material.CRAFTING_TABLE)
-                data.setBlock(x, rel(2), z, Material.GRAY_CONCRETE_POWDER)
-            }
-            segment == 4 -> data.setBlock(x, rel(1), z, pick(dustScrap, wx, wz, 77))
-            else -> data.setBlock(x, rel(1), z, Material.LECTERN)
-        }
-    }
-
-    private fun clayWall(data: ChunkData, x: Int, z: Int, wall: BlockFace, segment: Int) {
-        when (segment) {
-            1 -> data.setBlock(x, rel(1), z, Material.PACKED_MUD)
-            2 -> {
-                data.setBlock(x, rel(1), z, Material.MUD_BRICKS)
-                if ((baseX + x + baseZ + z).mod(6) == 0) data.setBlock(x, rel(2), z, Material.MANGROVE_ROOTS)
-            }
-            3 -> data.setBlock(x, rel(1), z, Material.BROWN_TERRACOTTA)
-            4 -> data.setBlock(x, rel(1), z, facing(Material.STONE_BRICK_STAIRS, wall))
-            else -> data.setBlock(x, rel(1), z, pick(clayRubble, baseX + x, baseZ + z, 78))
-        }
-    }
-
-    private fun valve(data: ChunkData, x: Int, z: Int, wall: BlockFace) {
-        data.setBlock(x, rel(2), z, facing(Material.STONE_BUTTON, wall.oppositeFace))
-        data.setBlock(x, rel(3), z, Material.POLISHED_ANDESITE)
-        data.setBlock(x, rel(4), z, Material.LIGHTNING_ROD)
-    }
-
-    private fun fireEquipment(data: ChunkData, x: Int, z: Int, wall: BlockFace, wx: Int, wz: Int) {
-        if (data.getType(x, rel(1), z) != Material.AIR) return
-        val offset = layout.pick(wx, wz, 79, 3)
-        data.setBlock(x, rel(1), z, Material.CAULDRON)
-        data.setBlock(x, rel(2), z, if (offset == 0) Material.WAXED_OXIDIZED_COPPER_GRATE else Material.STONE_BRICK_WALL)
-        data.setBlock(x, rel(3), z, facing(Material.IRON_TRAPDOOR, wall.oppositeFace))
-    }
-
-    private fun roomRacks(data: ChunkData, x: Int, z: Int, wx: Int, wz: Int, region: Level2Region) {
-        val offsetX = wx.mod(11)
-        val offsetZ = wz.mod(11)
-        if (offsetX !in 4..6 || offsetZ !in 4..6) return
-        when {
-            offsetX == 5 && offsetZ == 5 -> {
-                data.setBlock(x, rel(1), z, Material.BARREL)
-                data.setBlock(x, rel(2), z, if (layout.pick(wx, wz, 80, 3) == 0) Material.SPONGE else Material.BARREL)
-            }
-            offsetX % 2 == 0 -> {
-                data.setBlock(x, rel(1), z, Material.SPRUCE_PLANKS)
-                data.setBlock(x, rel(2), z, Material.SPRUCE_FENCE)
-            }
-            offsetZ % 3 == 0 -> data.setBlock(x, rel(1), z, if (region == Level2Region.CLAY) Material.TERRACOTTA else Material.CHEST)
-            else -> data.setBlock(x, rel(1), z, Material.SPRUCE_SLAB)
-        }
-    }
-
-    private fun floorDetails(data: ChunkData, x: Int, z: Int, wx: Int, wz: Int, column: Level2Column) {
-        if (column.core || column.space != Level2Space.CORRIDOR) return
-        val edge = wallSide(x, z, column.space) != null
-        if (!edge) return
-        if (layout.pick(wx, wz, 81, 100) != 0) return
-        when (layout.pick(wx, wz, 82, 5)) {
-            0 -> data.setBlock(x, rel(1), z, Material.GRAVEL)
-            1 -> data.setBlock(x, rel(1), z, Material.CHIPPED_ANVIL)
-            2 -> data.setBlock(x, rel(1), z, Material.IRON_BARS)
-            3 -> data.setBlock(x, rel(1), z, Material.OAK_PLANKS)
-            else -> data.setBlock(x, rel(1), z, Material.EXPOSED_COPPER_GRATE)
-        }
-    }
-
-    private fun cornerDetails(data: ChunkData, x: Int, z: Int, wx: Int, wz: Int, column: Level2Column) {
-        if (column.core || column.space == Level2Space.SOLID) return
-        val openSides = directions.count { face -> column(x + face.modX, z + face.modZ).space != Level2Space.SOLID }
-        if (openSides != 2) return
-        if (layout.pick(wx, wz, 83, 64) != 0) return
-        when (column.region) {
-            Level2Region.PIPE -> data.setBlock(x, rel(1), z, Material.POLISHED_BASALT)
-            Level2Region.DUST -> data.setBlock(x, rel(1), z, Material.CHIPPED_ANVIL)
-            Level2Region.INDUSTRIAL -> data.setBlock(x, rel(1), z, Material.IRON_BARS)
-            Level2Region.CLAY -> data.setBlock(x, rel(1), z, Material.PACKED_MUD)
-        }
-    }
-
-    private fun officeWall(data: ChunkData, x: Int, z: Int, wall: BlockFace, segment: Int, bay: Int) {
-        if (bay < 32) {
-            data.setBlock(x, rel(1), z, Material.SMOOTH_STONE)
-            data.setBlock(x, rel(2), z, facing(Material.OAK_TRAPDOOR, wall.oppositeFace))
-            if (segment == 3) data.setBlock(x, rel(3), z, Material.OAK_SLAB)
-        } else {
-            data.setBlock(x, rel(1), z, Material.OAK_PLANKS)
-            if (segment % 2 == 0) data.setBlock(x, rel(2), z, Material.OAK_PLANKS)
-        }
-    }
-
-    private fun office(data: ChunkData, x: Int, z: Int, wx: Int, wz: Int) {
-        val offsetX = wx.mod(14)
-        val offsetZ = wz.mod(14)
-        if (offsetX !in 4..9 || offsetZ !in 4..6) return
-        if (!layout.column(wx - offsetX + 6, wz - offsetZ + 5).roomUse.isOffice()) return
-        when {
-            offsetZ == 5 && offsetX in 6..7 -> {
-                data.setBlock(x, rel(1), z, Material.SPRUCE_PLANKS)
-                data.setBlock(x, rel(2), z, Material.CHEST)
-            }
-            offsetZ == 6 && offsetX in 5..8 -> data.setBlock(x, rel(1), z, Material.OAK_FENCE)
-            offsetX == 5 -> data.setBlock(x, rel(1), z, Material.BOOKSHELF)
-            offsetX == 8 -> data.setBlock(x, rel(1), z, Material.OAK_PLANKS)
-        }
-    }
-
-    private fun utilityWall(data: ChunkData, x: Int, z: Int, wall: BlockFace, segment: Int, bay: Int) {
-        if (bay < 42) {
-            data.setBlock(x, rel(1), z, Material.IRON_BARS)
-            if (segment == 2 || segment == 4) data.setBlock(x, rel(2), z, facing(Material.SPRUCE_TRAPDOOR, wall.oppositeFace))
-            else data.setBlock(x, rel(2), z, Material.CUT_COPPER)
-            data.setBlock(x, rel(3), z, Material.TUFF_BRICKS)
-        } else {
-            data.setBlock(x, rel(1), z, Material.DEEPSLATE_TILES)
-            if (segment in 1..4) data.setBlock(x, rel(2), z, Material.COPPER_GRATE)
-        }
-    }
-
-    private fun utility(data: ChunkData, x: Int, z: Int, wx: Int, wz: Int) {
-        val offsetX = wx.mod(15)
-        val offsetZ = wz.mod(15)
-        if (offsetX !in 4..9 || offsetZ !in 4..6) return
-        if (!layout.column(wx - offsetX + 6, wz - offsetZ + 5).roomUse.isUtility()) return
-        when {
-            offsetX == 5 && offsetZ in 5..6 -> {
-                data.setBlock(x, rel(1), z, Material.WAXED_COPPER_GRATE)
-                data.setBlock(x, rel(2), z, Material.WAXED_COPPER_GRATE)
-            }
-            offsetX == 8 && offsetZ == 5 -> data.setBlock(x, rel(1), z, Material.REDSTONE_LAMP)
-            offsetZ == 6 && offsetX in 6..7 -> data.setBlock(x, rel(1), z, Material.POLISHED_BASALT)
-        }
-    }
-
-    private fun Level2RoomUse?.isOffice(): Boolean = this == Level2RoomUse.OFFICE
-    private fun Level2RoomUse?.isUtility(): Boolean = this == Level2RoomUse.UTILITY
-
-    private fun railway(data: ChunkData, x: Int, z: Int, ceiling: Int, level: Int) {
+    private fun railway(data: ChunkData, x: Int, z: Int, ceiling: Int) {
         val wx = baseX + x
         val wz = baseZ + z
-        trackShape(wx, wz)?.let { shape ->
-            val track = railData.getOrPut(shape) { (Material.RAIL.createBlockData() as Rail).apply { this.shape = shape } }
-            data.setBlock(x, rel(1), z, track)
+        val along = railDistance(wx, wz)
+        val signedAcross = if (abs(wx) <= abs(wz)) wx else wz
+        if (along.mod(14) == 7 && abs(signedAcross) == 2) {
+            hangLight(data, x, rel(ceiling - 1), z, lantern = signedAcross < 0)
         }
-        val northSouth = abs(wx) <= abs(wz)
-        val along = if (northSouth) wz else wx
-        val across = if (northSouth) wx else wz
-        val spacing = if (along >= 0) 5 else 13
-        if (abs(across) == 6 && along.mod(18) == spacing) {
-            when (layout.pick(wx, wz, 70, 2)) {
-                0 -> hangLight(data, x, activeFloorY + ceiling - 1, z, lantern = true, supportY = activeFloorY + ceiling)
-                else -> hangLight(data, x, activeFloorY + ceiling - 1, z, lantern = false, supportY = activeFloorY + ceiling)
-            }
-        }
-        if (abs(wx) == 2 && abs(wz) == 2) data.setBlock(x, rel(ceiling), z, if (level == 2) Material.END_ROD else Material.SEA_LANTERN)
-        val ceilingRadius = topRailwayRadius(wx, wz)
-        if (along.mod(38) == 11 && abs(across) == ceilingRadius && ceilingRadius > 9) {
-            data.setBlock(x, rel(ceiling), z, if (level == 1) Material.SEA_LANTERN else Material.END_ROD)
-            data.setBlock(x, rel(ceiling - 1), z, oriented(Material.IRON_CHAIN, Axis.Y))
-        } else if (along.mod(32) == 7 && abs(across) == ceilingRadius && ceilingRadius > 11) {
-            data.setBlock(x, rel(ceiling), z, if (level == 2) Material.SEA_LANTERN else Material.END_ROD)
-            data.setBlock(x, rel(ceiling - 1), z, oriented(Material.WAXED_EXPOSED_COPPER_CHAIN, Axis.Y))
-        }
-
+        placePipe(data, x, z, activeFloorY / LEVEL_SPACING)
+        if (abs(wx) == 2 && abs(wz) == 2) data.setBlock(x, rel(ceiling), z, Material.SEA_LANTERN)
     }
 
-    private fun railwayFloor(x: Int, z: Int, track: Boolean, level: Int): Material {
-        val across = minOf(abs(x), abs(z))
+    private fun highwayFloor(x: Int, z: Int, level: Int): Material {
         val along = railDistance(x, z)
-        val platform = when (level) {
-            1 -> Material.DEEPSLATE_BRICKS
-            2 -> Material.MUD_BRICKS
-            else -> Material.STONE_BRICKS
-        }
-        val sleeper = when (level) {
-            1 -> Material.SPRUCE_PLANKS
-            2 -> Material.DARK_OAK_PLANKS
-            else -> Material.DARK_OAK_PLANKS
-        }
-        val edgeTerracotta = when (level) {
-            1 -> Material.ORANGE_TERRACOTTA
-            2 -> Material.BROWN_TERRACOTTA
-            else -> Material.YELLOW_TERRACOTTA
-        }
+        val across = if (abs(x) <= abs(z)) x else z
+        val offsets = Level2Layout.HIGHWAY_OFFSETS
         return when {
-            along <= 4 && across <= 2 -> if (x == 0 || z == 0) Material.POLISHED_ANDESITE else platform
-            across == 5 -> if (along.mod(24) == 8) Material.SEA_LANTERN else edgeTerracotta
-            across == 6 && along.mod(4) < 2 -> Material.BLACK_TERRACOTTA
-            across > 4 -> platform
-            along.mod(2) == 0 && (track || across in 2..4) -> sleeper
-            else -> Material.GRAVEL
+            along > 5 && across in listOf(offsets.first, offsets.last) && along.mod(6) < 4 -> Material.YELLOW_TERRACOTTA
+            along > 5 && across == 0 && along.mod(8) < 3 -> Material.WHITE_TERRACOTTA
+            level == 0 -> Material.POLISHED_ANDESITE
+            level == 1 -> Material.DEEPSLATE_TILES
+            else -> Material.GRAY_CONCRETE
         }
+    }
+
+    private fun trackBed(x: Int, z: Int, level: Int): Material = when {
+        railDistance(x, z).mod(2) != 0 -> Material.COBBLED_DEEPSLATE
+        level == 1 -> Material.SPRUCE_PLANKS
+        else -> Material.DARK_OAK_PLANKS
     }
 
     private fun railDistance(x: Int, z: Int): Int = maxOf(abs(x), abs(z))
-    private fun topRailwayRadius(x: Int, z: Int): Int {
-        val along = if (abs(x) <= abs(z)) z else x
-        return 9 + ((3 * layout.noise(along, 0, 64, 12)).toInt())
-    }
 
     private fun rel(relativeY: Int): Int = activeFloorY + relativeY
 
-    private fun hangLight(data: ChunkData, x: Int, y: Int, z: Int, lantern: Boolean, supportY: Int) {
-        if (y >= supportY || !data.getType(x, y + 1, z).isSolid()) return
+    private fun hangLight(data: ChunkData, x: Int, y: Int, z: Int, lantern: Boolean) {
+        // Both callers place this directly beneath the solid roof generated above.
         data.setBlock(x, y, z, if (lantern) hangingLantern else facing(Material.END_ROD, BlockFace.DOWN))
     }
 
@@ -633,7 +451,7 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
         (material.createBlockData() as Orientable).apply { this.axis = axis }
     }
 
-    private fun column(x: Int, z: Int): Level2Column = halo[x + 2][z + 2]
+    private fun column(x: Int, z: Int): Level2Column = halo[x + 1][z + 1]
 
     private fun pick(materials: List<Material>, x: Int, z: Int, salt: Int): Material =
         materials[layout.pick(x, z, salt, materials.size)]
@@ -656,6 +474,14 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
                 else -> Rail.Shape.SOUTH_EAST
             }
         }
+
+        private val pipeMaterials = listOf(
+            Material.COBBLESTONE_WALL, Material.MOSSY_COBBLESTONE_WALL,
+            Material.DEEPSLATE_BRICK_WALL, Material.MUD_BRICK_WALL,
+            Material.NETHER_BRICK_WALL, Material.RED_NETHER_BRICK_WALL,
+            Material.PRISMARINE_WALL, Material.POLISHED_BLACKSTONE_BRICK_WALL,
+            Material.TUFF_BRICK_WALL,
+        )
 
         private val FIRST_FLIGHT = listOf(
             -2 to 0, -1 to 0, 0 to 0,
@@ -711,8 +537,6 @@ internal class Level2Terrain(chunkX: Int, chunkZ: Int, seed: Long) : ChunkGen {
             return x to z
         }
 
-        private val clayRubble = listOf(Material.MUD_BRICK_SLAB, Material.COARSE_DIRT, Material.GRAVEL, Material.DRIPSTONE_BLOCK)
-        private val dustScrap = listOf(Material.COPPER_GRATE, Material.DEEPSLATE_TILES, Material.CRACKED_STONE_BRICKS)
         private val levelOnePalettes = mapOf(
             Level2Region.PIPE to Palette(
                 listOf(Material.POLISHED_ANDESITE, Material.TUFF, Material.STONE),
