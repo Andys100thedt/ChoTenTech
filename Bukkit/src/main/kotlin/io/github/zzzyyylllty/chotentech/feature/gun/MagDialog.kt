@@ -282,12 +282,12 @@ private object MagDialogImpl {
             label = "检视弹匣",
             enabled = true,
             enabledTip = magazineCapacityLore(capacity) + "<br>" +
-                "检视耗时 ${GunText.num(MagLoadingService.inspectSeconds(mag))}s，读数可能有一档误差",
+                "检视耗时 ${GunText.num(MagLoadingService.inspectSeconds(mag))}s",
             disabledTip = "",
             player = player,
         ) { target ->
+            closeQuietly(target)
             MagLoadingService.inspectMagItem(target, target.inventory.itemInMainHand)
-            reshow(target)
         }
 
         return buttons

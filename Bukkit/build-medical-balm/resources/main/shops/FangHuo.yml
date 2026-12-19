@@ -1,0 +1,92 @@
+FangHuo:
+  name: "<#DFBD7C>房火"
+  items:
+    # Lv.1 - 主播用品
+    red_tape:
+      id: sertraline:red_tape
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:700
+    blue_tape:
+      id: sertraline:blue_tape
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:700
+    disk:
+      id: sertraline:disk
+      buy: money:900
+      sell: money:360
+    rainbow_board:
+      id: sertraline:rainbow_board
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:800
+    green_board:
+      id: sertraline:green_board
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:800
+    # Lv.1 - 旧物收购
+    tape:
+      id: sertraline:tape
+      sell: money:16
+    dust:
+      id: sertraline:dust
+      sell: money:2
+    broken_disk:
+      id: sertraline:broken_disk
+      sell: money:16
+    rag:
+      id: sertraline:rag
+      sell: money:16
+    # Lv.2 - 基础物资
+    bandage:
+      id: sertraline:bandage
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:240
+    bread:
+      id: sertraline:bread
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:60
+    mre:
+      id: sertraline:mre
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:320
+    iron_ingot:
+      id: sertraline:iron_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:60
+    iron_sword:
+      id: sertraline:iron_sword
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:8000
+    # Lv.3 - 解锁商品
+    advanced_ai_core:
+      id: sertraline:advanced_ai_core
+      requirements:
+        - mode: quest
+          value: QingQingShi
+          display: "需要完成任务「青青石」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:3400

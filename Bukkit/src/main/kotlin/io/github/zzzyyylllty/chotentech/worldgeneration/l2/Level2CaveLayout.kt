@@ -10,7 +10,7 @@ import kotlin.random.Random
 /** Plans entire cave domains in world coordinates. Tiles index caves, never their route graph. */
 internal class Level2CaveLayout(private val layout: Level2Layout) {
     /** rise is in half blocks above the industrial walking surface. roof is relative to deck Y. */
-    data class Cell(val rise: Int, val roof: Int, val chamber: Boolean)
+    data class Cell(val rise: Int, val roof: Int, val chamber: Boolean, val mouthDistance: Int)
     private data class Point(val x: Int, val z: Int)
     private class Domain(val center: Point, val rx: Int, val rz: Int, createCells: () -> Map<Point, Cell>) {
         val cells: Map<Point, Cell> by lazy(createCells)
@@ -39,18 +39,20 @@ internal class Level2CaveLayout(private val layout: Level2Layout) {
         if (abs(center.x) - rx <= 12 || abs(center.z) - rz <= 12 ||
             layout.regionAt(center.x, center.z) != Level2Region.CLAY) return null
         fun inDomain(p: Point) = inside(p, center, rx, rz)
-        val portals = buildSet {
-            for (x in center.x - rx..center.x + rx) for (z in center.z - rz..center.z + rz) {
-                val p = Point(x, z)
-                if (inDomain(p) && layout.corridor(x, z) && neighbours(p).any {
-                    !inDomain(it) && layout.corridor(it.x, it.z)
-                }) add(p)
+        // The domain is shared vertically. Each deck routes its own connected caves inside it.
+        return Domain(center, rx, rz) {
+            val portals = buildSet {
+                for (x in center.x - rx..center.x + rx) for (z in center.z - rz..center.z + rz) {
+                    val p = Point(x, z)
+                    if (inDomain(p) && layout.corridor(x, z) && neighbours(p).any {
+                        !inDomain(it) && layout.corridor(it.x, it.z)
+                    }) add(p)
+                }
             }
+            val routeSalt = layout.deckSalt(301)
+            val routeRandom = if (routeSalt == 301) random else Random(layout.pick(tx, tz, routeSalt, Int.MAX_VALUE))
+            if (portals.isEmpty()) emptyMap() else createCells(center, rx, rz, portals, routeRandom)
         }
-        if (portals.isEmpty()) return null
-        // Membership checks also reject rooms and stairs outside a cave. Only actual cave
-        // columns need its route graph; keep the seeded generator at this exact position.
-        return Domain(center, rx, rz) { createCells(center, rx, rz, portals, random) }
     }
 
     private fun createCells(center: Point, rx: Int, rz: Int, portals: Set<Point>, random: Random): Map<Point, Cell> {
@@ -148,10 +150,22 @@ internal class Level2CaveLayout(private val layout: Level2Layout) {
                 queue.add(q to h + 1)
             }
         }
+        val mouthDistances = portals.associateWithTo(mutableMapOf()) { 0 }
+        val approaches = ArrayDeque(portals)
+        while (approaches.isNotEmpty()) {
+            val p = approaches.removeFirst()
+            val dist = mouthDistances.getValue(p) + 1
+            if (dist >= MOUTH_BLEND_LENGTH) continue
+            for (q in neighbours(p)) {
+                if (q in connected && mouthDistances.putIfAbsent(q, dist) == null) approaches.addLast(q)
+            }
+        }
         return heights.mapValues { (p, h) ->
             val chamber = p in chambers
-            val roof = maxOf(6 + (layout.noise(p.x, p.z, 9, 304) * 3).roundToInt(), (h + 1) / 2 + 4)
-            Cell(h, roof.coerceAtMost(10), chamber)
+            val walls = neighbours(p).count { it !in connected }
+            val arch = 6 + (layout.noise(p.x, p.z, 9, 304) * 3).roundToInt() + (if (chamber) 1 else 0)
+            val roof = maxOf(arch - walls.coerceAtMost(2), (h + 1) / 2 + 4)
+            Cell(h, roof.coerceAtMost(10), chamber, mouthDistances[p] ?: MOUTH_BLEND_LENGTH)
         }
     }
 
@@ -167,6 +181,7 @@ internal class Level2CaveLayout(private val layout: Level2Layout) {
     private fun distance(a: Point, b: Point): Int = (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)
 
     companion object {
+        const val MOUTH_BLEND_LENGTH = 6
         private const val TILE = 128
         private fun inside(p: Point, center: Point, rx: Int, rz: Int): Boolean {
             val dx = (p.x - center.x).toDouble() / rx

@@ -55,7 +55,10 @@ internal fun readSharedData(raw: String): SharedData {
         if (root.has(name)) require(root[name].isBooleanValue()) { "Invalid $name flag" }
     }
     root.present("activeProfileId")?.let {
-        require(it.isStringValue() && it.asString.isNotBlank()) { "Invalid active profile ID" }
+        // ProfileListener persists an empty ID while the player is choosing a profile.
+        require(it.isStringValue() && (it.asString.isEmpty() || it.asString.isNotBlank())) {
+            "Invalid active profile ID"
+        }
     }
     for (name in listOf("cosmetics", "activeRanks")) validateMap(root, name) { it.isStringValue() }
     for (name in listOf("friends", "unlockedEnds")) root.present(name)?.let { values ->

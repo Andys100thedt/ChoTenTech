@@ -23,9 +23,7 @@ data class HeldGunIdentity(val gunId: String, val instanceId: String) {
  * 其余字段只允许在主线程读写。
  *
  * ### 不在这里的数据
- * - 过热惩罚（`forcedStopUntil` / `heatLocked`）：它跟着**枪械物品**走（[GunHeatTracker] 写进
- *   `sertraline_data.gun.penalty.*`），必须跨越切栏 / 下线 / 交易，放进会话里一清就没了。
- * - [GunPacketInput] 的限流窗口：它在 netty 线程上按包创建，不能顺带把会话也建出来。
+ * - [GunPacketInput] 的持枪玩家集合：供网络线程读取，由主线程同步。
  */
 class PlayerGunSession(val uuid: UUID) {
 
@@ -80,14 +78,6 @@ class PlayerGunSession(val uuid: UUID) {
     /** 上一次观测到的热量档位（0..3）；null = 本持枪周期还没观测过。 */
     var heatTier: Int? = null
 
-    /**
-     * 上一 tick 是否处于过热惩罚（强制停火 / 上限锁定）。
-     *
-     * 惩罚对账每 tick 要读一次物品 NBT —— 只在「现在有惩罚」或「上一 tick 还有」时才读，
-     * 否则每个持枪玩家每 tick 都白读一次。
-     */
-    var penaltyWasLive: Boolean = false
-
     // ==================== 停火重置窗口缓存 ====================
 
     /** [resetMs] 对应的 `lastShotMs`；开了新的一枪才重算（环境 / 配件属性要读 NBT）。 */
@@ -97,7 +87,14 @@ class PlayerGunSession(val uuid: UUID) {
     // ==================== 模型 ====================
 
     /** 已写到物品上的模型状态（避免每 tick 重复写组件）；null = 未写过。 */
-    var appliedModel: GunModel.State? = null
+    var appliedModel: GunModel.Appearance? = null
+    internal var displayEligible: Boolean? = null
+    /** 收枪动画的当前姿势。离墙时从当前姿势倒放。 */
+    var wallPose: Int = 0
+    var jamPose: Int = 0
+    var adsPose: Int = 0
+    var firstAimPoseTick: Int? = null
+    var firstShotPoseTick: Int? = null
 
     /** 枪口遮挡射线的缓存结果与倒计时（每 [GunModel.MUZZLE_CHECK_INTERVAL] tick 才真正打一次射线）。 */
     var muzzleBlocked: Boolean = false

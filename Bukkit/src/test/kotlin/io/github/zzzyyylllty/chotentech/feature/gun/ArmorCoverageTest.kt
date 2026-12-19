@@ -1,5 +1,6 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
+import io.github.zzzyyylllty.chotentech.data.BodyHitRegion
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -13,6 +14,22 @@ import org.junit.jupiter.api.Test
  * 腿甲也无法按单腿配置。这里锁定「别名展开」与「槽位默认覆盖」两条规则。
  */
 class ArmorCoverageTest {
+    @Test
+    fun regionCoverage() {
+        for (region in BodyHitRegion.values()) {
+            val id = when (region.part) {
+                "HEAD", "BODY" -> region.name
+                else -> region.part
+            }
+            for (hit in BodyHitRegion.values()) {
+                assertEquals(region == hit, ArmorManager.matchesRegion(listOf(id), hit))
+                assertEquals(region == hit, ArmorManager.matchesRegion(listOf(region.displayName), hit))
+                assertEquals(region.part == hit.part, ArmorManager.matchesRegion(listOf(region.part), hit))
+            }
+        }
+        assertTrue(ArmorManager.matchesRegion(listOf("eyes", "ARMS"), BodyHitRegion.LEFT_ARM))
+        assertFalse(ArmorManager.matchesRegion(listOf("eyes", "ARMS"), BodyHitRegion.FACE))
+    }
 
     @Test
     fun `legacy aliases expand to concrete limbs`() {

@@ -119,8 +119,10 @@ penetration:
 #   注意：gun 段键名是 camelCase（Sertraline 物品配置），本文件键名是 kebab-case，
 #   两套风格历史原因并存，为兼容现有配置不改名。
 #   射速：shotInterval = round(1200 / (fireRate * rate-mult[档位]))
-#   严重档：进入时强制停火 severe-stop-ms 毫秒（"强制停火" 提示 + 冒烟）
-#   触顶：heat >= capacity 时锁定扳机，降到 capacity * unlock-ratio 以下才解锁
+#   每发实际产生配置值 60% 的热量；过热不会直接阻止开火。
+#   开火后按「热量占容量比」加算卡壳率（叠加在基础卡壳率上）：
+#   射后热量超过 50% 才加算。曲线锚点为 40% +0、70% +1、90% +4、100% +8 个百分点。
+#   开枪前后均为 100% 时必定卡壳。
 # ---------------------------------------------------------------------
 heat:
   capacity: 100.0         # 热量上限（gun 段缺 heatCapacity 时的缺省值）
@@ -128,9 +130,7 @@ heat:
   cool-per-tick: 0.06     # 每 tick 冷却（gun 段缺 heatCoolPerTick 时的缺省值）
   tier-mild: 40.0         # 轻微档起点（占容量 %）
   tier-hot: 60.0          # 过热档起点（占容量 %）
-  tier-severe: 80.0       # 严重档起点（占容量 %，进入即强制停火）
-  severe-stop-ms: 2000    # 严重档强制停火时长（毫秒，与 forcedStopUntil 同单位）
-  unlock-ratio: 0.6       # 触顶后需冷却到 capacity * 该比例以下才解锁（0.6 = 60%）
+  tier-severe: 80.0       # 严重档起点（占容量 %）
   rate-mult: [1.0, 0.95, 0.85, 0.7]   # 四档射速系数（安全 / 轻微 / 过热 / 严重）
   # 上面 rate-mult 若写成标量风格，也可改用下面三个键（列表缺失时才读）：
   # rate-mild: 0.95
@@ -140,15 +140,18 @@ heat:
 # ---------------------------------------------------------------------
 # 耐久磨损（P3）
 #   每发扣除：per-shot * (1 + 子弹穿甲值 / 100 * 0.5)，最低扣到 0
-#   耐久归零后枪械只能近战（见 broken-melee）
+#   耐久归零后枪械报废，只能近战（见 broken-melee），且无法排障 / 拉栓 / 恢复耐久
 # ---------------------------------------------------------------------
 wear:
   per-shot: 0.06          # 每次开火扣除的耐久（默认弹匣打空约掉 0.5 点）
+  magazine-action: 1.0    # 装入 / 更换 / 卸下弹匣时扣除的耐久
+  normal-jam: 20.0        # 普通卡壳时额外扣除的耐久
+  severe-jam: 50.0        # 严重故障时额外扣除的耐久
 
 # ---------------------------------------------------------------------
 # 手部体力
 #   消耗：出枪 draw-cost / 瞄准每秒 hold-cost-per-second × ads-multiplier / 每次开火 shot-cost
-#   恢复：**最后一次消耗之后**静默 regen-delay-seconds（默认 5 秒），
+#   恢复：**最后一次消耗之后**静默 regen-delay-seconds（默认 1 秒），
 #         之后每秒回复「上限的 regen-percent-per-second」（默认 5%）
 #         上限由属性 hand_stamina_max 决定，回复速度再乘属性 hand_stamina_regen_multiplier（1.0 = 100%）
 # ---------------------------------------------------------------------
@@ -157,10 +160,10 @@ stamina:
   hold-cost-per-second: 2.0   # 持续瞄准每秒消耗
   shot-cost: 1.2              # 每次开火消耗
   ads-multiplier: 1.5         # 瞄准状态下的消耗倍率
-  regen-delay-seconds: 5.0    # 最后一次消耗后要等多久才开始回复（秒）
+  regen-delay-seconds: 1.0    # 最后一次消耗后要等多久才开始回复（秒）
   regen-percent-per-second: 5.0   # 每秒回复「手部体力上限」的百分比
   regen-pause-when-armed: true    # 手持枪械时是否套用下面的「持枪恢复速度」
-  regen-armed-percent-per-second: 0.0  # 持枪时每秒回复的百分比；0 = 拿着枪回不动
+  regen-armed-percent-per-second: 0.0  # 持枪时每秒回复的百分比；0 = 沿用普通恢复速度
 
 # ---------------------------------------------------------------------
 # 枪械损坏后的近战（P3 起生效：耐久归零 = 纯近战钝器）
@@ -183,6 +186,12 @@ sounds:
   empty: "block.lever.click"
   hit: "entity.arrow.hit"
   hit-block: "entity.arrow.hit_player"
+  draw: "item.armor.equip_iron"       # 开始出枪
+  bolt: "item.crossbow.loading_end"   # 拉栓完成
+  magazine-insert: "item.crossbow.loading_end"   # 装入 / 换上弹匣
+  magazine-remove: "item.crossbow.loading_start" # 卸下弹匣
+  jam: "block.lever.click"                      # 普通卡壳
+  severe-jam: "block.anvil.land"                 # 严重故障
 
 # ---------------------------------------------------------------------
 # 伤害（P1 追加：命中击退强度）
@@ -218,16 +227,16 @@ armor:
 # ---------------------------------------------------------------------
 # 弹匣与读条动作（P2 追加）
 #   换弹 / 卸弹匣 / 检视 / 压弹 / 退弹 全部走「读条动作」：
-#   读条期间**水平**移动超过 interrupt-distance 格、切换主手槽位、死亡、
-#   打开其它 GUI 都会中断且不结算（原地跳跃 / 上下台阶不算移动）。
+#   读条期间切换主手槽位、更换主手物品、死亡、打开其它 GUI 会中断且不结算。
+#   移动不再中断读条，也不会退出弹匣菜单的压弹 / 退弹模式。
 #   起读条后的前 5 tick 不判 GUI，「点菜单按钮 → 关界面 → 起读条」这一拍
 #   不会被旧界面误杀；关菜单也不会掐掉同一 tick 刚起的读条。
-#   被打断时提示会写明原因（移动过远 / 切换了主手槽位 / 打开了其它界面……）。
-#   枪械损坏（耐久 0）时换弹会被拒绝，但「排障」不受此限制。
+#   被打断时提示会写明原因（切换了主手槽位 / 打开了其它界面……）。
+#   枪械报废（耐久 0）时换弹、排障、拉栓都会被拒绝，只能左键近战。
 # ---------------------------------------------------------------------
 magazine:
   pickup-lock-ticks: 100  # 快速换弹丢出的弹匣多少 tick 内任何人都不许拾取（100 tick = 5 秒）
-  interrupt-distance: 2.0 # 读条动作允许的最大**水平**位移（格），超过即中断；0 = 不因移动中断
+  interrupt-distance: 2.0 # 旧配置兼容字段，已停用；移动不再中断装填
   # 注意：`repair-materials` 已下线 —— 「排障」不再消耗任何材料，材料表也不再被代码读取。
   # 旧配置里留着这一节不会报错，但也不会生效（加载时会打一条「代码不会读取的键」WARN 提示可删）。
 
@@ -243,7 +252,7 @@ combat:
     # 其它来源（近战 / 怪物 / 别的射手 / 摔落……）造成的无敌帧始终保留。
     same-shooter-bypass: true
   jam:
-    severe-ratio: 0.05          # 卡壳后升级为严重故障（需排障）的概率
+    severe-ratio: 0.05          # 卡壳后升级为严重故障的概率（严重故障须先检视弹仓、再排障，最后拉栓）
     wear-factor: 2.0            # 耐久见底时卡壳率额外倍数：1 + (1 - 耐久比) * 该值
   wear:
     penetration-factor: 0.5     # 每发磨损 = wear.per-shot * (1 + 穿甲/100 * 该值)
@@ -260,7 +269,6 @@ combat:
     velocity-cap: 12.0          # 后坐速度上限（度/tick），与 recoil.max-accumulation（累积偏移上限）分开
   fire:
     max-shots-per-tick: 4       # 一 tick 内最多结算几发（射速 > 1200 发/分钟时才会一 tick 多发）
-    auto-hold-timeout-ms: 600   # AUTO 按住：多久没收到挥臂包就松扳机（原版对着空气按住约每 500ms 才发一次）
                                 # 调小可减少「点一下就多打几发」，但太小会让按住中途中止（自定义客户端可设 150~250）
   melee:
     cone-dot: 0.82              # 损坏枪械近战的视线锥余弦阈值（cos 35° ≈ 0.82，越大越窄）

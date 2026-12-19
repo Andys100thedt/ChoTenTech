@@ -1,6 +1,7 @@
 package io.github.zzzyyylllty.chotentech.worldgeneration
 
 import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2Terrain
+import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2Railway
 import org.bukkit.Location
 import org.bukkit.World
 import org.bukkit.generator.ChunkGenerator
@@ -19,5 +20,5 @@ class Level2Generator : ChunkGenerator() {
     }
 
     override fun getFixedSpawnLocation(world: World, random: Random): Location =
-        Location(world, 0.5, 1.0, 0.5)
+        Location(world, Level2Railway.SPAWN, 1.0, Level2Railway.SPAWN)
 }

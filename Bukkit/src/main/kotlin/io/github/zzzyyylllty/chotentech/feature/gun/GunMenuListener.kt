@@ -89,8 +89,6 @@ object GunMenuListener {
         when (val holder = session.inventory.holder) {
             is GunMenu.Holder -> GunMenu.render(player, session.inventory)
             is MagMenuHolder -> {
-                // 移动过远要退出压弹 / 退弹模式，顺便把界面重画成「浏览」态
-                MagMenu.checkMode(player, holder)
                 MagMenu.render(player, session.inventory)
             }
             is ModMenu.Holder -> ModMenu.render(player, session.inventory)

@@ -5,6 +5,7 @@ import com.sk89q.worldedit.math.BlockVector3
 import com.sk89q.worldguard.WorldGuard
 import io.github.zzzyyylllty.chotentech.ChoTenTech
 import io.github.zzzyyylllty.chotentech.ChoTenTech.playerRegions
+import io.github.zzzyyylllty.chotentech.function.body.BodyHealthManager
 import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.Material
@@ -469,7 +470,9 @@ object SteamPipeManager {
 
             if (currentHp < minHp) return
             if (currentHp - damage < minHp) {
-                player.health = minHp
+                BodyHealthManager.applyDirectHealthLoss(player, currentHp - minHp)
+                // Keep the first-hit floor: a non-lethal pipe hit must not kill the player.
+                if (player.health < minHp) player.health = minHp
                 devLog("<#E08A98>[SteamPipe] ${player.name} 首次命中(保底) ${currentHp}→$minHp HP</#E08A98>")
             } else {
                 player.damage(damage)

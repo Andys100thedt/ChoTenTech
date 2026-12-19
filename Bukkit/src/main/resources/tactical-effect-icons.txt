@@ -1,0 +1,69 @@
+major_bleed ef3a40 drop double
+minor_bleed fb7878 drop
+fracture fce2ba bone crack
+wound ff9675 cut
+penetration ff6b5c target crack
+shock_sequela ffb45a pulse crack
+pain ff6668 bolt
+muscle_weakness d5a8ae arm down
+hound_virus c792ff virus
+severe_dehydration 478bfa drop double
+dehydration 52d3ff drop down
+malnutrition e8ae62 wheat down
+blackout 9e8fbb eye slash
+flash fffdbe sun
+dizziness f8cb77 spiral
+tinnitus ffa97b ear
+tremor eab0df wave crack
+sanity_drain ed8ca8 brain down
+sanity_regen 73f9c1 brain plus
+stress_resistance 65dbea shield
+stress_immunity 71ffd1 shield plus
+pain_relief 80e8d1 pill
+immunity 78ff6f virus slash
+stamina_regen 71ff62 bolt plus
+minecraft:absorption ffd76b shield rings
+minecraft:bad_omen ce8be8 skull
+minecraft:blindness c6c5dd eye slash
+minecraft:breath_of_the_nautilus 65ffdb spiral rings
+minecraft:conduit_power 51f9d6 target rings
+minecraft:darkness 9b86dc moon
+minecraft:dolphins_grace 64d8ff fin
+minecraft:fire_resistance ffab54 flame slash
+minecraft:glowing ffff7e sun rings
+minecraft:haste ffe164 pick plus
+minecraft:health_boost fd97b2 heart plus
+minecraft:hero_of_the_village 9cf06f medal
+minecraft:hunger eab286 wheat crack
+minecraft:infested b4e56c bug
+minecraft:instant_damage ff816a heart bolt
+minecraft:instant_health ff9ba6 heart
+minecraft:invisibility d6ddfa ghost slash
+minecraft:jump_boost b3fc6b arrow plus
+minecraft:levitation de91fb balloon
+minecraft:luck 72ff78 clover
+minecraft:mining_fatigue e7b593 pick down
+minecraft:nausea a4e36b spiral crack
+minecraft:night_vision 6bffcb eye
+minecraft:oozing 9dff84 jelly
+minecraft:poison c2f96a flask
+minecraft:raid_omen f17d8d flag
+minecraft:regeneration ff83df heart pulse
+minecraft:resistance c2ddf9 shield
+minecraft:saturation ffc474 wheat plus
+minecraft:slow_falling e5ebff feather
+minecraft:slowness b8c8e9 shoe down
+minecraft:speed 8df1fc shoe plus
+minecraft:strength ff9b76 arm plus
+minecraft:trial_omen faab6a key
+minecraft:unluck f8a6b8 clover slash
+minecraft:water_breathing 6eaafc bubbles
+minecraft:weakness b6accf arm slash
+minecraft:weaving e3ebf8 web
+minecraft:wind_charged c4f8fc wave plus
+minecraft:wither d5b7df skull crack
+unknown e2e4ed target
+overflow f5f5fc dots
+adrenaline e8a979 pulse plus
+radiation b8d47c virus crack
+deafness b9c0c8 ear slash

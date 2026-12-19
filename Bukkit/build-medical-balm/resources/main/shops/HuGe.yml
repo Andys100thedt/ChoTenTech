@@ -1,0 +1,69 @@
+HuGe:
+  name: "<#DFBD7C>胡哥"
+  items:
+    # Lv.1 - 口粮
+    bread:
+      id: sertraline:bread
+      buy: point:6
+      sell: point:2
+    cooked_porkchop:
+      id: sertraline:cooked_porkchop
+      buy: point:16
+      sell: point:6
+    cooked_beef:
+      id: sertraline:cooked_beef
+      buy: point:17
+      sell: point:7
+    cooked_chicken:
+      id: sertraline:cooked_chicken
+      buy: point:16
+      sell: point:6
+    cooked_mutton:
+      id: sertraline:cooked_mutton
+      buy: point:16
+      sell: point:7
+    apple_can:
+      id: sertraline:apple_can
+      buy: point:15
+      sell: point:6
+    beef_can:
+      id: sertraline:beef_can
+      buy: point:28
+      sell: point:11
+    # Lv.1 - 食材收购
+    porkchop:
+      id: sertraline:porkchop
+      sell: point:5
+    beef:
+      id: sertraline:beef
+      sell: point:6
+    chicken:
+      id: sertraline:chicken
+      sell: point:5
+    mutton:
+      id: sertraline:mutton
+      sell: point:5
+    potato:
+      id: sertraline:potato
+      sell: point:4
+    carrot:
+      id: sertraline:carrot
+      sell: point:4
+    wheat:
+      id: sertraline:wheat
+      sell: point:4
+    # Lv.2 - 军粮
+    iron_ingot:
+      id: sertraline:iron_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:6
+    gold_ingot_medium:
+      id: sertraline:gold_ingot_medium
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:34

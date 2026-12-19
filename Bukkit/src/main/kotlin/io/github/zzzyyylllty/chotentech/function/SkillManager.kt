@@ -96,7 +96,7 @@ object SkillManager {
     // 已知医疗物品 ID 前缀列表（用于理疗经验检测及倒地禁用医疗物品）
     val medicalItemPrefixes = listOf(
         "bandage", "medkit", "pill", "pills", "vaseline",
-        "antibiotic", "zaped", "splint", "surgical", "injector"
+        "antibiotic", "zaped", "splint", "surgical", "injector", "tourniquet", "hemostatic"
     )
 
     // ==================== 初始化 ====================

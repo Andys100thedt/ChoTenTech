@@ -1,0 +1,171 @@
+6ch_vaseline:
+  id: "6ch_vaseline"
+  medical: true
+  effects:
+    - effect: status_effect
+      status_effect: pain_relief
+      level: 2
+      duration: 180
+    - effect: hunger
+      mode: add
+      value: -10
+
+antibiotic:
+  id: "antibiotic"
+  medical: true
+  effects:
+    - effect: status_effect
+      status_effect: immunity
+      level: 1
+      duration: 150
+    - effect: status_effect
+      status_effect: pain_relief
+      level: 2
+      duration: 40
+    - effect: hunger
+      mode: add
+      value: -10
+
+zaped:
+  id: "zaped"
+  medical: true
+  effects:
+    - effect: sanity_by_darkness
+      thresholds: "19:12;39:4;59:2;:1"
+    - effect: potion
+      potion: SLOWNESS
+      duration: 400
+      amplifier: 1
+    - effect: status_effect
+      status_effect: pain_relief
+      level: 1
+      duration: 200
+    - effect: darkness
+      mode: add
+      value: 6
+
+epsilon_pills:
+  id: "epsilon_pills"
+  medical: true
+  effects:
+    - effect: potion
+      potion: BLINDNESS
+      duration: 100
+      amplifier: 1
+    - effect: potion
+      potion: SLOWNESS
+      duration: 400
+      amplifier: 1
+    - effect: sanity_by_darkness
+      thresholds: "49:36;:12"
+    - effect: status_effect
+      status_effect: pain_relief
+      level: 3
+      duration: 40
+    - effect: hunger
+      mode: add
+      value: -16
+    - effect: darkness
+      mode: add
+      value: 6
+
+painkiller_pills:
+  id: "painkiller_pills"
+  medical: true
+  effects:
+    - effect: status_effect
+      status_effect: pain_relief
+      level: 2
+      duration: 60
+    - effect: hunger
+      mode: add
+      value: -16
+    - effect: darkness
+      mode: add
+      value: 5
+
+almond_bandage:
+  id: "almond_bandage"
+  medical: true
+  effects:
+    - effect: bandage
+    - effect: health
+      mode: add
+      value: 20
+      cap: 75
+sterile_bandage:
+  id: "sterile_bandage"
+  medical: true
+  effects:
+    - effect: bandage
+    - effect: health
+      mode: add
+      value: 12
+      cap: 75
+bandage:
+  id: "bandage"
+  medical: true
+  effects:
+    - effect: bandage
+    - effect: health
+      mode: add
+      value: 5
+      cap: 75
+sanity_salt:
+  id: "sanity_salt"
+  effects:
+    - effect: sound
+      sound: BLOCK_SAND_PLACE
+      volume: 0.5
+      pitch: 1.2
+    - effect: sanity
+      mode: add
+      value: 12
+    - effect: status_effect
+      status_effect: sanity_regen
+      level: 1
+      duration: 80
+
+sql_pills_purple:
+  id: "sql_pills_purple"
+  medical: true
+  effects:
+    - effect: status_effect
+      status_effect: pain_relief
+      level: 2
+      duration: 300
+    - effect: hunger
+      mode: add
+      value: -15
+    - effect: darkness
+      mode: add
+      value: 2
+    - effect: sanity
+      mode: add
+      value: 20
+    - effect: status_effect
+      status_effect: sanity_regen
+      level: 2
+      duration: 80
+
+sql_pills_aqua:
+  id: "sql_pills_aqua"
+  medical: true
+  effects:
+    - effect: status_effect
+      status_effect: pain_relief
+      level: 2
+      duration: 300
+    - effect: hunger
+      mode: add
+      value: -15
+    - effect: darkness
+      mode: add
+      value: 2
+    - effect: sanity
+      mode: add
+      value: 20
+    - effect: status_effect
+      status_effect: sanity_regen
+      level: 2
+      duration: 80

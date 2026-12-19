@@ -19,7 +19,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -38,8 +37,7 @@ import kotlin.random.Random
  * 1. 手持不是枪 → 直接返回（静默）
  * 2. 举枪未完成 → 返回
  * 2.5 读条中（换弹 / 拉栓 / 检视 / 压弹）→ 返回（`GunAction.isBusy`）
- * 2.6 强制停火（严重过热）→ 返回
- * 3. 卡壳 / 热量上限锁定 / 热量严重档 → 提示并返回
+ * 3. 已卡壳 → 提示并返回
  * 4. 射速闸门：基于枪械 tick 计数的「下一发时刻」小数累加器（见 [advanceFireClock]）
  * 5. 手部体力不足 → 提示并返回
  * 6. 取弹：膛内优先，否则弹匣末位；都没有 → 空仓音效 + 返回
@@ -56,13 +54,10 @@ enum class ShotResult { FIRED, RATE_LIMITED, BLOCKED }
 
 object GunShoot {
 
-    enum class TriggerSignal { PRESS, RELEASE }
 
     /** 「上次开火被哪道闸门拒了」的日志节流（uuid → 上次输出的毫秒时间戳）。 */
     private val lastDenyLogAt = ConcurrentHashMap<UUID, Long>()
 
-    /** 射速限制提示的节流（uuid → 上次提示的毫秒时间戳）。 */
-    private val lastRateNoticeAt = ConcurrentHashMap<UUID, Long>()
 
     /**
      * 射速时钟：某个玩家「下一发最早可以在第几 tick 打出」。
@@ -85,7 +80,6 @@ object GunShoot {
      */
     fun forget(player: Player) {
         lastDenyLogAt.remove(player.uniqueId)
-        lastRateNoticeAt.remove(player.uniqueId)
         fireClocks.remove(player.uniqueId)
         // 同属射击链路、同样按 UUID 记的表：热成像观察记录、作为目标时的无敌帧记录
         ThermalManager.forget(player)
@@ -103,11 +97,7 @@ object GunShoot {
         DRAW("draw"),
         BUSY("busy"),
         MUZZLE_BLOCKED("muzzle-blocked"),
-        FORCED_STOP("forced-stop"),
         JAM("jam"),
-        HEAT_LOCK("heat-lock"),
-        HEAT_FULL("heat-full"),
-        HEAT_TIER("heat-tier"),
         RATE("rate"),
         STAMINA("stamina"),
         EMPTY("empty"),
@@ -278,35 +268,8 @@ object GunShoot {
 
     // ==================== 扳机 ====================
 
-    /**
-     * 「按住」超时兜底（毫秒）。可配置：`combat.fire.auto-hold-timeout-ms`（见 [GunTuning.autoHoldTimeoutMs]）。
-     *
-     * 原版客户端对着方块按住时会发 ABORT_DESTROY_BLOCK（松开即时停止），但对空气按住
-     * 只有挥臂包、没有松手包 —— 所以超时值同时决定「点一下会多打多久」。
-     */
-    private val autoTriggerTimeoutMs: Long get() = GunTuning.autoHoldTimeoutMs
-
-    /** Bukkit 单击入口；真正持续按压由 packetevents 单独续期。 */
-    fun onTrigger(player: Player, held: ItemStack) = handleTrigger(player, held, renewAuto = false)
-
-    /** 数据包入口：PRESS 保持 AUTO，RELEASE 无条件停止。 */
-    fun onPacketTrigger(player: Player, signal: TriggerSignal) {
-        if (signal == TriggerSignal.RELEASE) {
-            // Packet input owns only AUTO hold state; it must not cancel a BURST started by Bukkit input.
-            GunStateManager.existing(player)?.let {
-                it.autoFiring = false
-                it.triggerUntilMs = 0L
-            }
-            return
-        }
-        val held = player.inventory.itemInMainHand
-        val gun = GunRegistry.gunOf(held) ?: return
-        val fireMode = GunInstance.read(held)?.fireMode ?: 0
-        if (GunAction.fireModeName(gun, fireMode) != "AUTO") return
-        handleTrigger(player, held, renewAuto = true)
-    }
-
-    private fun handleTrigger(player: Player, held: ItemStack, renewAuto: Boolean) {
+    /** 全自动单击切换，点射与半自动继续按单击触发。 */
+    fun onTrigger(player: Player, held: ItemStack) {
         val gun = GunRegistry.gunOf(held) ?: return
         val gunState = GunInstance.readEnsured(held, gun) ?: return
         val state = GunStateManager.state(player)
@@ -318,23 +281,21 @@ object GunShoot {
         when (GunAction.fireModeName(gun, gunState.fireMode)) {
             "BURST" -> {
                 state.autoFiring = false
-                state.triggerUntilMs = 0L
                 if (state.burstRemaining <= 0) state.burstRemaining = gun.burst.coerceAtLeast(1)
                 tickFire(player, held, gun, fromInput = true)
             }
             "AUTO" -> {
-                val now = System.currentTimeMillis()
-                if (renewAuto) {
-                    state.autoFiring = true
-                    state.triggerUntilMs = now + autoTriggerTimeoutMs
+                if (state.autoFiring) {
+                    resetTrigger(player)
+                    return
                 }
                 state.burstRemaining = 0
-                // AUTO is advanced only by tickFire; packet repeats renew the held trigger.
-                if (!renewAuto) tryShoot(player, held)
+                state.autoFiring = true
+                tickFire(player, held, gun, fromInput = true)
             }
             else -> {
                 resetTrigger(player)
-                if (!renewAuto) tryShoot(player, held)
+                tryShoot(player, held)
             }
         }
     }
@@ -345,15 +306,10 @@ object GunShoot {
      * 射速超过 1200 发/分钟时一 tick 内可能就绪多发：这里循环开火，直到被射速闸门挡住、
      * 点射打完，或达到 `combat.fire.max-shots-per-tick` 上限。
      *
-     * @param fromInput 由玩家按键直接触发（点射起手），首发撞上射速闸门时照常提示
+     * @param fromInput 由玩家单击起手，首发直接走开火校验
      */
     fun tickFire(player: Player, held: ItemStack, gun: GunData, fromInput: Boolean = false) {
         val state = GunStateManager.state(player)
-        val now = System.currentTimeMillis()
-        if (state.autoFiring && now > state.triggerUntilMs) {
-            state.autoFiring = false
-            state.triggerUntilMs = 0L
-        }
         if (state.burstRemaining <= 0 && !state.autoFiring) return
         if (GunAction.isBusy(player) || !GunAim.isReady(player)) {
             resetTrigger(player)
@@ -374,8 +330,7 @@ object GunShoot {
                 val clock = fireClocks[player.uniqueId]
                 if (clock != null && !fireReady(clock.nextShotAt, GunBallistics.currentTick)) break
             }
-            // 持续射击里「还没到下一发」是常态，不弹射速提示；玩家刚按下（点射起手）那一发照常提示
-            val result = tryShoot(player, held, continuous = !(fromInput && fired == 0))
+            val result = tryShoot(player, held)
             if (state.burstRemaining > 0) {
                 when (result) {
                     ShotResult.FIRED -> state.burstRemaining--
@@ -383,9 +338,7 @@ object GunShoot {
                     ShotResult.BLOCKED -> state.burstRemaining = 0
                 }
             }
-            // AUTO：一旦被闸门挡住（空仓 / 过热 / 体力不足 / 卡壳），就松开扳机。
-            // 否则按住左键时 tickFire 每 tick 都会再试一次，那些提示会一条接一条地弹
-            // （节流也压不住），而玩家其实什么也做不了 —— 需要重新按下才有意义。
+            // 空仓、过热、卡壳等阻断会关闭自动射击；射速冷却保留开启状态。
             if (state.autoFiring && result == ShotResult.BLOCKED) {
                 resetTrigger(player)
             }
@@ -403,7 +356,6 @@ object GunShoot {
         GunStateManager.existing(player)?.let {
             it.burstRemaining = 0
             it.autoFiring = false
-            it.triggerUntilMs = 0L
         }
     }
 
@@ -414,9 +366,8 @@ object GunShoot {
      *
      * @param player 射手
      * @param held 射手主手物品（由监听器传入，减少一次背包读取）
-     * @param continuous 是否来自持续射击（[tickFire]）；持续射击撞上射速闸门不弹提示
      */
-    fun tryShoot(player: Player, held: ItemStack, continuous: Boolean = false): ShotResult {
+    fun tryShoot(player: Player, held: ItemStack): ShotResult {
         val baseGun = GunRegistry.gunOf(held) ?: return deny(player, Deny.NOT_GUN.code)
         // 以下所有计算统一使用「基础属性 + 配件加法 + 层级环境修正」的快照；弹道也会保存这份快照。
         val env = GunEnvironment.adjustment(player)
@@ -431,7 +382,7 @@ object GunShoot {
             tick = GunBallistics.currentTick,
         )
         val reason = runGates(ctx)
-        if (reason != null) return reject(ctx, reason, continuous)
+        if (reason != null) return reject(ctx, reason)
 
         val plan = computeShot(ctx)
         return commitShot(ctx, plan)
@@ -464,42 +415,12 @@ object GunShoot {
         // 子弹会从眼前 0.6 格处生成，近墙时可能从方块内部生成并穿墙。
         if (GunModel.isMuzzleBlocked(player)) return Deny.MUZZLE_BLOCKED
 
-        // 严重过热强制停火（`heat.severe-stop-ms` 毫秒）
-        if (state.forcedStopUntil > ctx.nowMs) return Deny.FORCED_STOP
-
         // 卡壳闸门
-        if (ctx.gunState.jam != 0) return Deny.JAM
+        if (ctx.gunState.jam != 0 || ctx.gunState.awaitingRepairBolt) return Deny.JAM
 
         ctx.heatCapacity = gun.heatCapacity.takeIf { it > 0.0 } ?: GunSettings.heat.capacity
         ctx.currentHeat = GunStateManager.currentHeat(player, gun, ctx.gunState)
-        val unlockHeat = ctx.heatCapacity * GunSettings.heat.unlockRatio
-
-        // 热量上限锁定：触顶后必须降到 `capacity * unlock-ratio` 以下才解锁
-        if (state.heatLocked) {
-            if (ctx.currentHeat < unlockHeat) {
-                state.heatLocked = false
-                // 惩罚写在物品上：解锁也要落盘，否则重登后仍被锁
-                GunHeatTracker.persistHeldPenalty(player, state)
-            } else {
-                return Deny.HEAT_LOCK
-            }
-        }
-        if (ctx.currentHeat >= ctx.heatCapacity - 1e-6) {
-            state.heatLocked = true
-            GunHeatTracker.persistHeldPenalty(player, state)
-            return Deny.HEAT_FULL
-        }
-
         ctx.heatTier = GunSettings.heatTier(ctx.currentHeat, ctx.heatCapacity)
-        // 严重档**不禁止**开火。按配置语义，进入严重档只是一次 `severe-stop-ms` 的强制停火
-        // （由 GunHeatTracker 在档位升高时设置），之后以 rate-mult[3] 的更低射速继续打；
-        // 真正的硬闸门是「热量触顶 → heatLocked」，降到 unlock-ratio 以下才解。
-        //
-        // 以前这里 `return Deny.HEAT_TIER` 把两者全盖掉了：热量一旦到 80% 就再也打不出一发，
-        // 而冷却速度又不足以降到 80% 以下则要干等 —— rate-mult[3]、严重档散布/卡壳、
-        // 触顶锁定、unlock-ratio、severe-stop-ms 全部成了死配置，玩家看到的是
-        // 「打十几发就锁死一会儿，再打一发又锁死」的锯齿手感。
-
         // 射速闸门（P3：热量档位越低越快，越高越慢）
         //
         // 用枪械自己的 tick 计数（[GunBallistics.currentTick]），既不用 `world.fullTime`
@@ -529,7 +450,7 @@ object GunShoot {
     /**
      * 拒绝原因 → 提示 / 音效 / 日志 / 返回值（原先散落在每道闸门里的文案集中到这里，行为不变）。
      */
-    private fun reject(ctx: ShotContext, reason: Deny, continuous: Boolean): ShotResult {
+    private fun reject(ctx: ShotContext, reason: Deny): ShotResult {
         val player = ctx.player
         when (reason) {
             Deny.BROKEN -> {
@@ -541,35 +462,21 @@ object GunShoot {
             Deny.MUZZLE_BLOCKED -> sendActionBar(player, "<#DFBD7C>枪口被遮挡，无法开火")
             Deny.JAM -> sendActionBar(
                 player,
-                if (ctx.gunState.jam >= 2) {
-                    "<#E08A98>严重故障 <#A9B4C3>| <#EFDF8F>需要排障（按 F 打开菜单）"
+                if (ctx.gunState.awaitingRepairBolt) {
+                    "<#EFDF8F>右键拉栓以完成修复"
+                } else if (ctx.gunState.jam >= 2) {
+                    if (ctx.gunState.severeInspected) {
+                        "<#E08A98>严重故障 <#A9B4C3>| <#EFDF8F>请排障（按 F 打开菜单）"
+                    } else {
+                        "<#E08A98>严重故障 <#A9B4C3>| <#EFDF8F>请先检视弹仓，再排障（按 F 打开菜单）"
+                    }
                 } else {
-                    "<#E08A98>膛线卡住了 <#A9B4C3>| <#EFDF8F>右键拉栓"
+                    "<#E08A98>卡壳 <#A9B4C3>| <#EFDF8F>请检视弹仓或排障（按 F 打开菜单）"
                 },
             )
-            Deny.HEAT_LOCK, Deny.HEAT_FULL -> sendActionBar(
-                player,
-                "<#E08A98>热量上限锁定 <#A9B4C3>| <#EFDF8F>${percent(ctx.currentHeat, ctx.heatCapacity)}%" +
-                    " <#A9B4C3>冷却至 <#EFDF8F>${(GunSettings.heat.unlockRatio * 100).roundToInt()}%" +
-                    "<#A9B4C3> 解锁",
-            )
-            Deny.HEAT_TIER -> sendActionBar(player, "<#E08A98>枪管严重过热，需要冷却")
             Deny.RATE -> {
-                // 这是最容易被误当成「枪坏了 / 只能打一发」的一道闸门：记下原因，
-                // 单击触发时最多每秒提示一次（`fireRate: 65` 就是 0.92 秒一发，玩家连点几乎全被拒）。
                 val wait = ((ctx.clock?.nextShotAt ?: 0.0) - ctx.tick).coerceAtLeast(0.0)
                 recordResult(player, "rate(wait=${fmt1(wait)}t/interval=${fmt1(ctx.interval)}t)")
-                if (!continuous) {
-                    val lastNotice = lastRateNoticeAt[player.uniqueId] ?: 0L
-                    if (ctx.nowMs - lastNotice >= 1000L) {
-                        lastRateNoticeAt[player.uniqueId] = ctx.nowMs
-                        sendActionBar(
-                            player,
-                            "<#DFBD7C>射速限制 <#A9B4C3>| <#EFDF8F>${fmt1(ctx.interval / 20.0)}s 一发" +
-                                " <#6E7A8C>(fireRate=${fmt1(ctx.gun.attributes.fireRate)})",
-                        )
-                    }
-                }
                 return ShotResult.RATE_LIMITED
             }
             Deny.STAMINA -> {
@@ -594,7 +501,7 @@ object GunShoot {
                 sendActionBar(player, "<#E08A98>弹药口径不匹配，未消耗子弹")
             }
             Deny.WRITE -> sendActionBar(player, "<#E08A98>枪械状态写入失败，本次开火已取消")
-            Deny.NOT_GUN, Deny.NBT_MISSING, Deny.BUSY, Deny.FORCED_STOP -> Unit
+            Deny.NOT_GUN, Deny.NBT_MISSING, Deny.BUSY -> Unit
         }
         return deny(player, reason.code)
     }
@@ -627,30 +534,38 @@ object GunShoot {
         )
 
         // 热量（每发热量已含环境修正）
-        val newHeat = (working.heat + gun.heatPerShot.coerceAtLeast(0.0)).coerceIn(0.0, ctx.heatCapacity)
-        working = working.copy(heat = newHeat)
+        val newHeat = heatAfterShot(working.heat, gun.heatPerShot, ctx.heatCapacity)
+        working = working.copy(heat = newHeat, lastHeatShotAtMs = System.currentTimeMillis())
 
         // 耐久磨损（P3）：穿甲越高的子弹越费枪；层级环境可再修正
         val wearAmount = GunEnvironment.wear(
             ctx.env,
             GunSettings.wear.perShot * (1.0 + ammo.penetration / 100.0 * GunTuning.wearPenetrationFactor),
         )
-        val newDurability = (working.durability - wearAmount).coerceAtLeast(0.0)
+        var newDurability = (working.durability - wearAmount).coerceAtLeast(0.0)
         working = working.copy(
             durability = newDurability,
             worn = (working.worn + GunTuning.wornPerShot).coerceIn(0.0, 1.0),
         )
 
         // 卡壳 roll（P3：命中后按 `combat.jam.severe-ratio` 升级为严重故障 jam=2）
+        // 使用这一发产生热量后的占比。卡壳在这一发射出后生效。
         // 入水标记（GunState.wetJam）：完全浸没时被打上的枪，下一次开火必定卡壳。
-        // 只强制 jam=1（可拉栓解除的普通卡壳），不走严重故障升级；开完这一枪就清标记。
-        val jamChance = computeJamChance(gun, ammo, working.durability, ctx.heatTier)
+        // 只强制 jam=1（可检视弹仓或排障的普通卡壳），不走严重故障升级；开完这一枪就清标记。
+        val baseJamChance = computeJamChance(gun, ammo, working.durability, ctx.heatTier)
+        val jamChance = shotJamChance(baseJamChance, ctx.currentHeat, newHeat, ctx.heatCapacity)
         var jammedFatal = false
         if (working.wetJam) {
             working = working.copy(jam = 1, wetJam = false)
         } else if (Random.nextDouble() * 100.0 < jamChance) {
             jammedFatal = Random.nextDouble() < GunTuning.severeJamRatio
             working = working.copy(jam = if (jammedFatal) 2 else 1)
+        }
+        // 故障是在这一发射出后才生效：按故障级别额外扣耐久，并将最终值用于写回和名称显示。
+        if (effectiveGunState.jam == 0 && working.jam > 0) {
+            newDurability = (working.durability - jamDurabilityPenalty(working.jam, GunSettings.wear))
+                .coerceAtLeast(0.0)
+            working = working.copy(durability = newDurability)
         }
         return ShotPlan(working, ammo, durabilityRatio, spreadDegrees, newHeat, newDurability, jammedFatal)
     }
@@ -665,7 +580,7 @@ object GunShoot {
         val state = ctx.state
         val working = plan.working
 
-        if (!GunInstance.write(held, working)) return reject(ctx, Deny.WRITE, continuous = false)
+        if (!GunInstance.write(held, working)) return reject(ctx, Deny.WRITE)
         try {
             player.inventory.setItemInMainHand(held)
         } catch (_: Exception) {
@@ -675,10 +590,11 @@ object GunShoot {
 
         // 耐久刚变过：把新值写进物品名称（不必等下一个 HUD 周期）
         GunNameplate.refreshHeld(player, held, gun, working)
-        // 手部体力：统一走 HandStamina.spend（顺带刷新「最后一次消耗时间」，5 秒后才开始自然回复）
+        // 手部体力：统一走 HandStamina.spend（顺带刷新「最后一次消耗时间」，冷却结束后才开始自然回复）
         ctx.data?.let { io.github.zzzyyylllty.chotentech.data.HandStamina.spend(player, it, ctx.staminaCost) }
         applyRecoil(gun, plan.ammo, state, plan.durabilityRatio)
         GunStateManager.noteHeat(player, plan.newHeat)
+        GunHud.updateTemperature(player, gun, working)
 
         // 生成子弹：每颗弹丸重新做一次圆锥采样；伤害仍是 AmmoData.damage/颗，不除以弹丸数。
         // 弹药消耗、后坐、热量、磨损与卡壳均已在上方按“一次开火”结算，不能放进这个循环。
@@ -695,6 +611,10 @@ object GunShoot {
         // 音效 / 枪口粒子：suppressor > 0 的最小值即消音倍率，无配件为 1。
         val suppressor = AddonManager.suppressor(held, gun).coerceIn(0.0, 1.0)
         playSound(player, GunSettings.sounds.fire, suppressor.toFloat(), 1.0f)
+        when (working.jam) {
+            GunActionConstants.JAM_SEVERE -> GunSounds.play(player, GunSettings.sounds.severeJam, volume = 1.0f)
+            GunActionConstants.JAM_STUCK -> GunSounds.play(player, GunSettings.sounds.jam, volume = 0.9f)
+        }
         try {
             player.world.spawnParticle(Particle.SMOKE, origin, if (suppressor < 1.0) 1 else 3, 0.05, 0.05, 0.05)
             if (suppressor >= 1.0) {
@@ -704,11 +624,11 @@ object GunShoot {
         }
 
         if (plan.jammedFatal) {
-            sendActionBar(player, "<#E08A98>严重故障！ <#A9B4C3>| <#EFDF8F>需要排障（按 F 打开菜单）")
+            sendActionBar(player, "<#E08A98>严重故障！ <#A9B4C3>| <#EFDF8F>请先检视弹仓，再排障（按 F 打开菜单）")
         } else if (working.jam == 1) {
-            sendActionBar(player, "<#E08A98>卡壳！ <#A9B4C3>| <#EFDF8F>右键拉栓")
+            sendActionBar(player, "<#E08A98>卡壳！ <#A9B4C3>| <#EFDF8F>请检视弹仓或排障（按 F 打开菜单）")
         } else if (plan.newDurability <= 0.0) {
-            sendActionBar(player, "<#E08A98>枪械已损坏 <#A9B4C3>| <#EFDF8F>只能当钝器使用（左键近战）")
+            sendActionBar(player, "<#E08A98>枪械已报废 <#A9B4C3>| <#EFDF8F>只能当钝器使用（左键近战）")
         }
 
         // 计时：射速闸门已改用 tick 时钟；墙钟 lastShotMs 仍供停火重置 / 延迟回中 / 模型残留使用
@@ -720,6 +640,10 @@ object GunShoot {
         state.lastShotTick = fullTime
         state.lastShotAt = fullTime
         state.lastShotMs = System.currentTimeMillis()
+        if (ctx.gun.id == GunModel.AR556_ID) {
+            state.shotModelTicks = GunModel.SHOT_POSES
+            GunModel.pushFirstPose(player, GunModel.InputPose.SHOT)
+        }
         state.shotIndex++
         recordResult(player, "fired")
         return ShotResult.FIRED
@@ -764,7 +688,7 @@ object GunShoot {
         val range = GunSettings.brokenMelee.range.coerceAtLeast(0.5)
         val target = meleeTarget(player, range)
         if (target == null) {
-            sendActionBar(player, "<#DFBD7C>枪械已损坏 <#A9B4C3>| <#EFDF8F>挥空（${fmt(range)} 格内没有目标）")
+            sendActionBar(player, "<#DFBD7C>枪械已报废 <#A9B4C3>| <#EFDF8F>挥空（${fmt(range)} 格内没有目标）")
             return
         }
 
@@ -1100,11 +1024,6 @@ object GunShoot {
             GunPrompt.show(player, message)
         } catch (_: Exception) {
         }
-    }
-
-    private fun percent(value: Double, capacity: Double): Int {
-        if (capacity <= 0.0) return 0
-        return ((value / capacity) * 100.0).roundToInt().coerceIn(0, 999)
     }
 
     private fun fmt(value: Double): String {

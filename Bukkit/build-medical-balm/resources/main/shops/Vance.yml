@@ -1,0 +1,115 @@
+Vance:
+  name: "<#DFBD7C>万斯"
+  items:
+    # Lv.1 - 补给品
+    jerky:
+      id: sertraline:jerky
+      buy: money:150
+      sell: money:60
+    emergency_water_pack:
+      id: sertraline:emergency_water_pack
+      buy: money:160
+      sell: money:64
+    oatmeal:
+      id: sertraline:oatmeal
+      buy: money:50
+      sell: money:20
+    bread_cubes:
+      id: sertraline:bread_cubes
+      buy: money:55
+      sell: money:22
+    scits:
+      id: sertraline:scits
+      buy: money:140
+      sell: money:56
+    konjac:
+      id: sertraline:konjac
+      buy: money:55
+      sell: money:22
+    # Lv.1 - 日用品
+    light_bulb:
+      id: sertraline:light_bulb
+      buy: money:480
+      sell: money:192
+    matches:
+      id: sertraline:matches
+      buy: money:40
+      sell: money:16
+    # Lv.1 - 食材收购
+    wheat:
+      id: sertraline:wheat
+      sell: money:44
+    carrot:
+      id: sertraline:carrot
+      sell: money:44
+    potato:
+      id: sertraline:potato
+      sell: money:44
+    porkchop:
+      id: sertraline:porkchop
+      sell: money:52
+    beef:
+      id: sertraline:beef
+      sell: money:56
+    chicken:
+      id: sertraline:chicken
+      sell: money:50
+    sugar_cane:
+      id: sertraline:sugar_cane
+      sell: money:46
+    cocoa_beans:
+      id: sertraline:cocoa_beans
+      sell: money:48
+    apple:
+      id: sertraline:apple
+      sell: money:46
+    berry:
+      id: sertraline:berry
+      sell: money:12
+    # Lv.2 - 精选补给
+    herring_can:
+      id: sertraline:herring_can
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    honey:
+      id: sertraline:honey
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:280
+    royal_jelly:
+      id: sertraline:royal_jelly
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:280
+    konjac_shuang:
+      id: sertraline:konjac_shuang
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:160
+    scits_can:
+      id: sertraline:scits_can
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    # Lv.3 - 解锁商品
+    royal_rations:
+      id: sertraline:royal_rations
+      requirements:
+        - mode: quest
+          value: AdultChoice
+          display: "需要完成任务「成人的选择」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:2000

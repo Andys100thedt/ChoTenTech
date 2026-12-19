@@ -1,0 +1,21 @@
+fishing:
+  display:
+    raw: "Fishing"
+    default: "<#84D1CB>钓鱼</#84D1CB>"
+    legacy: "&b钓鱼"
+  level:
+    min: 0
+    start: 0
+    max: 100
+    display:
+      0:
+        default: "<#A9B4C3>Lv.%level%</#A9B4C3>"
+    exp:
+      0:
+        type: calculator
+        value: "%level% * 10 + 50"
+  gui:
+    material: "FISHING_ROD"
+  agents:
+    onUpgrade:
+      js: |

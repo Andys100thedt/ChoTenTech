@@ -11,14 +11,26 @@ adrenaline_injector:
       status_effect: pain_relief
       level: 1
       duration: 60
+    # 该状态目前仅用于 HUD 和后续肢体损毁概率保护逻辑。
+    - effect: status_effect
+      status_effect: adrenaline
+      level: 1
+      duration: 60
     - effect: modifier
       modifier: health_regen
       amount: 1
       uuid: adrenaline_injector
       expire: 20s
       death_mark: true
+    # 韧性恢复：每秒 0.5 的总量平分给所有未损毁部位（20 秒共 10 点）
     - effect: modifier
-      modifier: stamina_regen
+      modifier: toughness_regen
+      amount: 0.5
+      uuid: adrenaline_injector
+      expire: 20s
+      death_mark: true
+    - effect: modifier
+      modifier: stamina_regen_multiplier
       amount: 1
       uuid: adrenaline_injector
       expire: 60s
@@ -64,8 +76,15 @@ etg_injector:
       uuid: etg_injector
       expire: 60s
       death_mark: true
+    # 韧性恢复：每秒 1.0 的总量平分给所有未损毁部位（60 秒共 60 点）
     - effect: modifier
-      modifier: stamina_regen
+      modifier: toughness_regen
+      amount: 1
+      uuid: etg_injector
+      expire: 60s
+      death_mark: true
+    - effect: modifier
+      modifier: stamina_regen_multiplier
       amount: 0.5
       uuid: etg_injector
       expire: 60s
@@ -89,7 +108,7 @@ fast_stamina_injector:
       volume: 0.4
       pitch: 1.6
     - effect: modifier
-      modifier: stamina_regen
+      modifier: stamina_regen_multiplier
       amount: 2
       uuid: fast_stamina_injector
       expire: 60s
@@ -137,7 +156,7 @@ fast_strength_injector:
       volume: 0.5
       pitch: 0.8
     - effect: modifier
-      modifier: stamina_regen
+      modifier: stamina_regen_multiplier
       amount: 1
       uuid: fast_strength_injector
       expire: 60s
@@ -212,6 +231,13 @@ golden_apple_injector:
       uuid: golden_apple_injector
       expire: 300s
       death_mark: true
+    # 韧性恢复：每秒 0.4 的总量平分给所有未损毁部位（300 秒共 120 点）
+    - effect: modifier
+      modifier: toughness_regen
+      amount: 0.4
+      uuid: golden_apple_injector
+      expire: 300s
+      death_mark: true
     - effect: tick_task
       delay: 2000
       period: 20
@@ -236,6 +262,13 @@ inocentia_injector:
     - effect: modifier
       modifier: health_regen
       amount: 1
+      uuid: inocentia_injector
+      expire: 60s
+      death_mark: true
+    # 韧性恢复：每秒 1.5 的总量平分给所有未损毁部位（60 秒共 90 点）
+    - effect: modifier
+      modifier: toughness_regen
+      amount: 1.5
       uuid: inocentia_injector
       expire: 60s
       death_mark: true
@@ -291,7 +324,7 @@ rainbow_injector:
       death_mark: true
       chance: 25
     - effect: modifier
-      modifier: stamina_regen
+      modifier: stamina_regen_multiplier
       amount: 1
       uuid: rainbow_injector
       expire: 600s
@@ -334,7 +367,7 @@ transfer_stamina_injector:
       volume: 0.4
       pitch: 0.7
     - effect: modifier
-      modifier: stamina_regen
+      modifier: stamina_regen_multiplier
       amount: 1
       uuid: transfer_stamina_injector
       expire: 200s
@@ -377,6 +410,19 @@ zako_healer_injector:
       sound: BLOCK_NOTE_BLOCK_CHIME
       volume: 0.3
       pitch: 1.0
+    # 韧性恢复：每秒 0.8 的总量平分给所有未损毁部位（40 秒共 32 点）
+    - effect: modifier
+      modifier: toughness_regen
+      amount: 0.8
+      uuid: zako_healer_injector
+      expire: 40s
+      death_mark: true
+    - effect: modifier
+      modifier: health_regen
+      amount: 1
+      uuid: zako_healer_injector
+      expire: 40s
+      death_mark: true
     - effect: tick_task
       period: 20
       repeats: 40
@@ -395,7 +441,7 @@ mule_injector:
       volume: 0.4
       pitch: 0.6
     - effect: modifier
-      modifier: stamina_regen
+      modifier: stamina_regen_multiplier
       amount: 0.5
       uuid: mule_injector
       expire: 600s

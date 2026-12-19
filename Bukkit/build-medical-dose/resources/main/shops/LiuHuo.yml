@@ -1,0 +1,114 @@
+LiuHuo:
+  name: "<#DFBD7C>刘火"
+  items:
+    # Lv.1 - 零件
+    copper_wire:
+      id: sertraline:copper_wire
+      buy: point:48
+      sell: point:19
+    silver_wire:
+      id: sertraline:silver_wire
+      buy: point:48
+      sell: point:19
+    iron_pickaxe:
+      id: sertraline:iron_pickaxe
+      buy: point:680
+      sell: point:272
+    # Lv.1 - 旧件收购
+    nail:
+      id: sertraline:nail
+      sell: point:1
+    screw:
+      id: sertraline:screw
+      sell: point:1
+    gear:
+      id: sertraline:gear
+      sell: point:2
+    iron_ingot:
+      id: sertraline:iron_ingot
+      sell: point:2
+    plastic:
+      id: sertraline:plastic
+      sell: point:2
+    # Lv.2 - 工具与零件
+    precision_parts:
+      id: sertraline:precision_parts
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:90
+    motor:
+      id: sertraline:motor
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:48
+    drill:
+      id: sertraline:drill
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:48
+    wrench:
+      id: sertraline:wrench
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:6
+    hammer:
+      id: sertraline:hammer
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:14
+    engine_lubricating_oil:
+      id: sertraline:engine_lubricating_oil
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:30
+    battery:
+      id: sertraline:battery
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:48
+    battery_set:
+      id: sertraline:battery_set
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:48
+    gold_ingot_low:
+      id: sertraline:gold_ingot_low
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:28
+    gold_ingot_medium:
+      id: sertraline:gold_ingot_medium
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:34
+    # Lv.3 - 解锁商品
+    advanced_ai_core:
+      id: sertraline:advanced_ai_core
+      requirements:
+        - mode: quest
+          value: PursuingPerformance
+          display: "需要完成任务「追求性能」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: point:340

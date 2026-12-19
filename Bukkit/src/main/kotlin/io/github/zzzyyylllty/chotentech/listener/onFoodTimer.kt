@@ -1,9 +1,14 @@
 package io.github.zzzyyylllty.chotentech.listener
 
+import io.github.zzzyyylllty.chotentech.feature.gun.GunStateManager
+import io.github.zzzyyylllty.chotentech.function.MedkitAnimation
+import io.github.zzzyyylllty.chotentech.function.HealingManager
 import ink.ptms.um.Mythic
 import io.github.zzzyyylllty.chotentech.ChoTenTech.playerDataMap
 import io.github.zzzyyylllty.chotentech.ChoTenTech.playerRegions
 import io.github.zzzyyylllty.chotentech.data.PlayerData
+import io.github.zzzyyylllty.chotentech.data.DEHYDRATION
+import io.github.zzzyyylllty.chotentech.data.SEVERE_DEHYDRATION
 import io.github.zzzyyylllty.chotentech.isSafeWorld
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import net.kyori.adventure.audience.Audience
@@ -11,6 +16,7 @@ import org.bukkit.Bukkit
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.entity.Player
+import org.bukkit.event.entity.EntityRegainHealthEvent
 import org.bukkit.event.entity.FoodLevelChangeEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerToggleSprintEvent
@@ -32,10 +38,11 @@ private const val MARSHMALLOW_DEATH_MSG = "<#E08A98>因摄入过量油腻棉花�
 // 因此必须配合饥饿值同步(<=6 时原版客户端无法疾跑)从源头禁止
 private const val SPRINT_LOCK_RATIO = 0.15
 private const val SPRINT_UNLOCK_RATIO = 0.85
+private const val STAMINA_REGEN_DELAY_MS = 5000L
 
 private val lastLocations = ConcurrentHashMap<String, Location>()
 private val pressureTickCounters = ConcurrentHashMap<String, Int>()
-private val lastSprintEndTime = ConcurrentHashMap<String, Long>()
+private val lastSprintTime = ConcurrentHashMap<String, Long>()
 
 /** 低体力疾跑锁: 存在该 uuid = 体力曾低于 15%,禁止疾跑; 体力回到 85% 以上解除 */
 private val sprintLocked = ConcurrentHashMap<String, Boolean>()
@@ -44,11 +51,34 @@ private var marshmallowDecayCounter = 0
 private var chocoDecayCounter = 0
 
 private var foodTimerTask: PlatformExecutor.PlatformTask? = null
-private var staminaBarTask: PlatformExecutor.PlatformTask? = null
+private var staminaTimerTask: PlatformExecutor.PlatformTask? = null
 
 /** 是否处于基地区域(base- 前缀的 WorldGuard 区域):基地内视为完整安全屋 */
-private fun isInBaseRegion(player: Player): Boolean =
+internal fun isInBaseRegion(player: Player): Boolean =
     playerRegions[player.uniqueId.toString()]?.any { it.startsWith("base-") } == true
+
+@Awake(LifeCycle.ACTIVE)
+fun staminaTimer() {
+    staminaTimerTask = submit(period = 20) {
+        for (player in Bukkit.getOnlinePlayers()) {
+            if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) continue
+            val uuid = player.uniqueId.toString()
+            val data = playerDataMap[uuid] ?: continue
+            try {
+                if (isSafeWorld(player) || isInBaseRegion(player)) {
+                    data.stamina = data.maxStamina
+                    lastLocations.remove(uuid)
+                    lastSprintTime.remove(uuid)
+                } else {
+                    applyStaminaTick(player, data, uuid)
+                }
+                updateSprintLock(player, data, uuid)
+            } catch (e: Exception) {
+                io.github.zzzyyylllty.chotentech.util.devLog("[Stamina] ${player.name}: ${e.stackTraceToString()}")
+            }
+        }
+    }
+}
 
 @Awake(LifeCycle.ACTIVE)
 fun foodTimer() {
@@ -106,31 +136,34 @@ fun foodTimer() {
             if (isSafeWorld(player) || isInBaseRegion(player)) {
                 data.sanity = data.effectiveMaxSanity
                 data.stress = 0.0
-                data.stamina = data.maxStamina
                 data.handStamina = data.maxHandStamina
                 data.customHunger = data.maxCustomHunger
                 data.customSaturation = minOf(data.maxCustomSaturation, data.customHunger)
                 data.consumption = 0.0
-                player.foodLevel = 20
+                syncSprintFood(player)
                 player.saturation = 5f
                 player.exhaustion = 0f
-                // 基地/安全世界为无限体力:满体力直接解除疾跑锁
-                updateSprintLock(player, data, uuid)
                 continue
             }
 
-            // === 体力/手部体力:消耗与恢复 ===
-            applyStaminaTick(player, data, uuid)
-
-            // === 低体力疾跑锁:低于 15% 上锁,回到 85% 以上解锁 ===
-            updateSprintLock(player, data, uuid)
-
             // === Injury regen (from attribute system) ===
 
-            // === 自然生命恢复:每秒恢复 health_regen × health_regen_multiplier,每次消耗 0.02 饱食/饥饿(优先扣饱和) ===
-            // (原版回复要求食物≥18,而本系统强制饥饿值为16/5,原版回复永不触发)
-            val regenMult = io.github.zzzyyylllty.chotentech.manager.AttributeManager.getAttributeValue(player, "health_regen_multiplier")
-            if (data.healthRegen > 0 && regenMult > 0 && !io.github.zzzyyylllty.chotentech.function.bleedout.BleedoutManager.isDowned(player.uniqueId)) {
+            // === 自然生命恢复 ===
+            // 每秒恢复 (natural_health_regen 实际值 + health_regen) × health_regen_multiplier。
+            // natural_health_regen 的读取已经按肢体损毁衰减（头部/身体损毁为 0）；这里再挡一次，
+            // 确保头部或身体损毁时连 legacy health_regen 的加成也不会继续回血。
+            val attributeManager = io.github.zzzyyylllty.chotentech.manager.AttributeManager
+            val naturalRegen = attributeManager.getAttributeValue(player, attributeManager.NATURAL_HEALTH_REGEN_ID)
+            val legacyRegen = attributeManager.getAttributeValue(player, "health_regen")
+            val regenMult = attributeManager.getAttributeValue(player, "health_regen_multiplier")
+            val regen = (naturalRegen + legacyRegen) * regenMult
+            if (regen > 0 && !data.bodyHealth.hasEffect(DEHYDRATION) &&
+                !data.bodyHealth.hasEffect(SEVERE_DEHYDRATION) &&
+                !data.hasActiveBleeding() &&
+                !io.github.zzzyyylllty.chotentech.function.body.NaturalHealthRegenCooldowns
+                    .isPaused(player.uniqueId) &&
+                !io.github.zzzyyylllty.chotentech.function.bleedout.BleedoutManager.isDowned(player.uniqueId) &&
+                !io.github.zzzyyylllty.chotentech.function.bleedout.BleedoutManager.isPendingDeath(player.uniqueId)) {
                 val maxHp = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH)?.value ?: 20.0
                 if (player.health < maxHp && data.customSaturation + data.customHunger >= 0.02) {
                     val cost = 0.02
@@ -140,7 +173,7 @@ fun foodTimer() {
                         data.customHunger = maxOf(data.customHunger - (cost - data.customSaturation), 0.0)
                         data.customSaturation = 0.0
                     }
-                    player.health = minOf(player.health + data.healthRegen * regenMult, maxHp)
+                    player.health = minOf(player.health + regen, maxHp)
                 }
             }
 
@@ -200,24 +233,26 @@ fun foodTimer() {
             }
 
             // === Vanilla food level sync ===
-            // 体力被锁(<15%)或饥饿过低时饥饿值同步为 5:原版客户端饥饿 <=6 时无法疾跑,从源头禁止低体力疾跑
-            val hungerThreshold = data.maxCustomHunger * 0.1
-            if (data.customHunger > hungerThreshold && !isSprintLocked(uuid)) {
-                player.foodLevel = 16
-                player.saturation = 0f
-                player.exhaustion = 0f
-            } else {
-                player.foodLevel = 5
-                player.saturation = 0f
-                player.exhaustion = 0f
-            }
+            syncSprintFood(player)
+            player.saturation = 0f
+            player.exhaustion = 0f
 
         }
     }
 }
 
+@SubscribeEvent(ignoreCancelled = true)
+fun pauseVanillaNaturalRegenWhileBleeding(event: EntityRegainHealthEvent) {
+    if (event.regainReason != EntityRegainHealthEvent.RegainReason.SATIATED &&
+        event.regainReason != EntityRegainHealthEvent.RegainReason.REGEN) return
+    val player = event.entity as? Player ?: return
+    val data = playerDataMap[player.uniqueId.toString()] ?: return
+    if (data.bodyHealth.hasEffect(DEHYDRATION) || data.bodyHealth.hasEffect(SEVERE_DEHYDRATION) ||
+        data.hasActiveBleeding()) event.isCancelled = true
+}
+
 /**
- * 体力/手部体力 每 tick 消耗与恢复。
+ * 每秒结算普通体力消耗与恢复。
  * 基地区域内体力不消耗(无限体力),故此处仅非基地区域、非安全世界执行。
  */
 private fun applyStaminaTick(player: Player, data: PlayerData, uuid: String) {
@@ -227,39 +262,28 @@ private fun applyStaminaTick(player: Player, data: PlayerData, uuid: String) {
     val moved = lastLoc != null && (currentLoc.x != lastLoc.x || currentLoc.z != lastLoc.z)
     lastLocations[uuid] = currentLoc.clone()
 
-    // === Hand Stamina ===
-    // 统一走 data/HandStamina：最后一次消耗满 stamina.regen-delay-seconds（默认 5 秒）之后，
-    // 每秒回复上限的 stamina.regen-percent-per-second（默认 5%），再乘属性 hand_stamina_regen_multiplier。
-    // 以前这里是「无条件每 tick +1.0（= 20 点/秒）」，扣完立刻被补回来，消耗完全没有存在感。
-    io.github.zzzyyylllty.chotentech.data.HandStamina.tickRegen(player, data)
-
     // === Stamina (with nutrition regen multiplier) ===
-    val staminaRegenMult = io.github.zzzyyylllty.chotentech.manager.AttributeManager.getAttributeValue(player, "stamina_regen_multiplier")
-    if (player.isSprinting) {
+    val now = System.nanoTime() / 1_000_000L
+    // 原地顶墙或松开方向键时，服务端可能仍保留疾跑标记。
+    val sprinting = moved && player.isSprinting
+    if (sprinting) {
+        lastSprintTime[uuid] = now
         // 负重体力消耗倍率：0-20kg 不变，之后每 kg +2.5%
         val weightMult = io.github.zzzyyylllty.chotentech.function.WeightManager.getCachedWeight(player.uniqueId)
             ?.let { w -> if (w > 20) 1.0 + (w - 20) * 0.025 else 1.0 } ?: 1.0
         data.stamina = maxOf(data.stamina - 1.0 * weightMult, 0.0)
     } else {
         // 奔跑结束后 5 秒（100 tick）才开始恢复
-        val sprintEndTime = lastSprintEndTime[uuid]
-        if (sprintEndTime != null && System.currentTimeMillis() - sprintEndTime < 5000) {
-            // 还在冷却中，不恢复
-        } else if (moved && player.isOnGround) {
-            data.stamina = minOf(data.stamina + 2.0 * staminaRegenMult, data.maxStamina)
-        } else if (!moved) {
-            data.stamina = minOf(data.stamina + 4.0 * staminaRegenMult, data.maxStamina)
+        val lastSprint = lastSprintTime[uuid]
+        if ((lastSprint == null || now - lastSprint >= STAMINA_REGEN_DELAY_MS) &&
+            (!moved || player.isOnGround)
+        ) {
+            val regen = io.github.zzzyyylllty.chotentech.manager.AttributeManager.getRegenPerSecond(player, "stamina_regen")
+            data.stamina = minOf(data.stamina + if (moved) regen * 0.5 else regen, data.maxStamina)
         }
     }
-    // 记录奔跑结束时间
-    if (!player.isSprinting && lastSprintEndTime[uuid] == null) {
-        lastSprintEndTime[uuid] = System.currentTimeMillis()
-    }
-    if (player.isSprinting) {
-        lastSprintEndTime.remove(uuid)
-    }
     // === Jump consumption (airborne, not sprinting) ===
-    if (!player.isOnGround && !player.isSprinting) {
+    if (!player.isOnGround && !sprinting) {
         data.stamina = maxOf(data.stamina - 0.5, 0.0)
     }
 }
@@ -287,25 +311,18 @@ private fun updateSprintLock(player: Player, data: PlayerData, uuid: String) {
     }
 }
 
-@Awake(LifeCycle.ACTIVE)
-fun staminaBarSync() {
-    staminaBarTask = submit(period = 5) {
-        for (player in Bukkit.getOnlinePlayers()) {
-            if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) continue
-            val data = playerDataMap[player.uniqueId.toString()] ?: continue
-            player.exp = (data.stamina / data.maxStamina).toFloat().coerceIn(0f, 1f)
-        }
-    }
-}
-
-/** 安全世界/基地:原版饥饿强制满值,拦截一切饥饿变化(含其他插件来源) */
+/** 全局拦截饱和等无物品来源的原版饥饿恢复，安全世界和基地额外拦截其他饥饿变化。 */
 @SubscribeEvent
 fun onFoodLevelChange(event: FoodLevelChangeEvent) {
     if (event.entity !is Player) return
     val player = event.entity as Player
+    if (event.item == null && event.foodLevel > player.foodLevel) {
+        event.isCancelled = true
+        return
+    }
     if (!isSafeWorld(player) && !isInBaseRegion(player)) return
     event.isCancelled = true
-    if (player.foodLevel != 20) player.foodLevel = 20
+    syncSprintFood(player)
     player.saturation = 5f
     player.exhaustion = 0f
 }
@@ -315,6 +332,11 @@ fun onPlayerToggleSprint(event: PlayerToggleSprintEvent) {
     if (!event.isSprinting) return
     val player = event.player
     if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) return
+    if (blocksActionSprint(player)) {
+        event.isCancelled = true
+        syncSprintFood(player)
+        return
+    }
     // 安全世界/基地内为无限体力,不受疾跑锁限制
     if (isSafeWorld(player) || isInBaseRegion(player)) return
     val uuid = player.uniqueId.toString()
@@ -336,16 +358,37 @@ fun onPlayerToggleSprint(event: PlayerToggleSprintEvent) {
 fun onQuitClearStaminaState(event: PlayerQuitEvent) {
     val uuid = event.player.uniqueId.toString()
     sprintLocked.remove(uuid)
-    lastSprintEndTime.remove(uuid)
+    lastSprintTime.remove(uuid)
     lastLocations.remove(uuid)
 }
 
 @Awake(LifeCycle.DISABLE)
 fun cancelFoodTimers() {
     foodTimerTask?.cancel()
-    staminaBarTask?.cancel()
+    staminaTimerTask?.cancel()
     lastLocations.clear()
     pressureTickCounters.clear()
-    lastSprintEndTime.clear()
+    lastSprintTime.clear()
     sprintLocked.clear()
+}
+
+private fun blocksActionSprint(player: Player): Boolean =
+    HealingManager.isInHealingOrPost(player.uniqueId) ||
+        MedkitAnimation.isPlayingConsumable(player) ||
+        GunStateManager.existing(player)?.let { it.drawTicks > 0 || it.ads } == true
+
+internal fun syncSprintFood(player: Player) {
+    if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) return
+    val uuid = player.uniqueId.toString()
+    val data = playerDataMap[uuid]
+    player.foodLevel = when {
+        blocksActionSprint(player) -> {
+            if (player.isSprinting) player.isSprinting = false
+            5
+        }
+        // 保留进食空间，同时允许安全世界和基地内的玩家疾跑。
+        isSafeWorld(player) || isInBaseRegion(player) -> 16
+        isSprintLocked(uuid) || data?.let { it.customHunger <= it.maxCustomHunger * 0.1 } == true -> 5
+        else -> 16
+    }
 }

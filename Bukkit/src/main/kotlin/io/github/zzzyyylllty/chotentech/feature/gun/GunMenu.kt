@@ -230,8 +230,8 @@ object GunMenu {
             " <#6E7A8C>(${heatPercent(gun, state.heat)}%)"
         lines += "<#A9B4C3>耐久 <#F2F5FA>${GunText.num(state.durability)}" +
             "<#6E7A8C>/</#6E7A8C><#F2F5FA>${GunText.num(AddonManager.effectiveAttributes(gun, held).durability)}</#F2F5FA>" +
-            if (state.durability <= 0.0) " <#E08A98>（损坏）" else ""
-        lines += "<#A9B4C3>故障 <#F2F5FA>${jamText(state.jam)}"
+            if (state.durability <= 0.0) " <#E08A98>（报废）" else ""
+        lines += "<#A9B4C3>故障 <#F2F5FA>${jamText(state)}"
         lines += "<#A9B4C3>射击模式 <#F2F5FA>${GunAction.fireModeName(gun, state.fireMode)}"
         lines += "<#A9B4C3>已装配件 <#F2F5FA>${addonsText(player, held)}"
         lines += "<#A9B4C3>检视精度 <#F2F5FA>${magazine?.ammoInspectionAccuracy ?: 0}"
@@ -251,11 +251,11 @@ object GunMenu {
         } else {
             lore += "<#8FD4A6>就绪"
         }
-        if (state.jam != 0) {
-            lore += "<#E08A98>故障：${jamText(state.jam)}"
+        if (state.jam != 0 || state.awaitingRepairBolt) {
+            lore += "<#E08A98>故障：${jamText(state)}"
         }
         if (state.durability <= 0.0) {
-            lore += "<#E08A98>枪械已损坏：只能当钝器近战，需要排障修复"
+            lore += "<#E08A98>枪械已报废：只能当钝器近战，无法修理"
         }
         if (state.mag.isEmpty()) {
             lore += "<#DFBD7C>未装弹匣"
@@ -318,9 +318,13 @@ object GunMenu {
         return ((heat / capacity) * 100.0).roundToInt().coerceIn(0, 100)
     }
 
-    internal fun jamText(jam: Int): String = when {
-        jam == GunActionConstants.JAM_STUCK -> "<#E08A98>卡壳"
-        jam >= GunActionConstants.JAM_SEVERE -> "<#E08A98>需排障"
+    internal fun jamText(state: GunState): String = when {
+        state.durability <= 0.0 -> "<#E08A98>已报废"
+        state.awaitingRepairBolt -> "<#EFDF8F>待拉栓"
+        state.jam >= GunActionConstants.JAM_SEVERE && state.severeInspected ->
+            "<#EFDF8F>严重故障（已检视，待排障）"
+        state.jam >= GunActionConstants.JAM_SEVERE -> "<#E08A98>严重故障（需先检视弹仓）"
+        state.jam == GunActionConstants.JAM_STUCK -> "<#E08A98>卡壳"
         else -> "<#8FD4A6>正常"
     }
 
@@ -484,11 +488,11 @@ internal object GunButtons {
         val reloadCandidate = ReloadService.findReloadCandidate(player, gun)
         val isBroken = state.durability <= 0.0
         val severe = state.jam >= GunActionConstants.JAM_SEVERE
+        val severeNeedsInspection = GunMaintenance.severeNeedsInspection(state)
         val hasMag = state.mag.isNotEmpty()
-        val isJamStuck = state.jam == GunActionConstants.JAM_STUCK
+        val canRepairWithBolt = state.awaitingRepairBolt
         val needsFix = GunMaintenance.needsFix(state)
         val capacity = GunRegistry.mag(state.mag)?.capacity ?: 0
-        val fixPercent = (GunActionConstants.FIX_DURABILITY_RATIO * 100.0).roundToInt()
         val modes = gun.modes.joinToString(" / ").ifEmpty { "SEMI" }
         return listOf(
             GunButtonSpec(
@@ -497,10 +501,13 @@ internal object GunButtons {
                 enabled = reloadCandidate != null && !isBroken && !severe,
                 lines = listOf(
                     "从背包里装上一个匹配口径的弹匣",
-                    "当前备选：<#EFDF8F>${reloadCandidate?.mag?.id ?: "无"}",
+                    "当前备选：<#EFDF8F>${reloadCandidate?.mag?.id ?: "无"}" +
+                        if (reloadCandidate?.ammoCount == 0) " <#DFBD7C>（空弹匣）" else "",
                 ),
                 disabledReason = when {
-                    isBroken -> "枪械已损坏，无法换弹"
+                    isBroken -> "枪械已报废，无法换弹"
+                    canRepairWithBolt && severe -> "请先拉栓完成修复"
+                    severeNeedsInspection -> "枪械存在严重故障，请先检视弹仓、再排障"
                     severe -> "枪械存在严重故障，请先排障"
                     // 与旧版一致：列出背包里有哪些口径 / 叠堆弹匣等具体原因
                     reloadCandidate == null -> ReloadService.reloadBlockReason(player, gun)
@@ -517,31 +524,43 @@ internal object GunButtons {
                 disabledReason = "枪上没有弹匣",
             ),
             GunButtonSpec(
-                GunButtonKey.BOLT, if (isJamStuck) "拉栓（卡壳！）" else "拉栓 / 退膛",
-                enabled = isJamStuck,
+                GunButtonKey.BOLT, if (canRepairWithBolt) "拉栓（排除故障）" else "拉栓 / 退膛",
+                enabled = canRepairWithBolt && !isBroken,
                 lines = listOf(
-                    "清除卡壳并把一发子弹推进膛",
-                    "当前状态：<#EFDF8F>${GunMenu.jamText(state.jam)}",
+                    "完成排障，空膛时尝试上膛",
+                    "当前状态：<#EFDF8F>${GunMenu.jamText(state)}",
                 ),
-                disabledReason = if (severe) "严重故障需要先排障" else "膛线正常，无需拉栓",
+                disabledReason = when {
+                    isBroken -> "耐久归零，枪械已报废"
+                    needsFix -> "请先${GunMaintenance.repairPrerequisite(state)}"
+                    else -> "当前无需拉栓"
+                },
             ),
             GunButtonSpec(
                 GunButtonKey.INSPECT_CHAMBER, "检视弹仓",
                 enabled = true,
                 lines = listOf(
                     "查看膛内是否有弹与故障状态",
+                    "普通卡壳检视完成后即可拉栓",
+                    "严重故障须先检视，才可排障",
                     "当前膛内：<#EFDF8F>${if (state.chamber > 0) "有弹" else "空膛"}",
                 ),
                 disabledReason = "",
             ),
             GunButtonSpec(
-                GunButtonKey.FIX, if (needsFix) "排障（修复）" else "排障",
-                enabled = needsFix,
+                GunButtonKey.FIX, "排障",
+                enabled = needsFix && !severeNeedsInspection && !isBroken,
                 lines = listOf(
-                    "把「严重故障」降级为卡壳并修复到至少 $fixPercent% 耐久",
-                    "不消耗材料，读条结束后<#EFDF8F>再拉栓一次<#A9B4C3>即可恢复",
+                    "严重故障须先检视弹仓，再排障",
+                    "耐久归零的枪械已报废，无法修复",
+                    "不消耗材料，读条结束后<#EFDF8F>再拉栓一次<#A9B4C3>即可排除故障",
                 ),
-                disabledReason = "当前不需要排障",
+                disabledReason = when {
+                    isBroken -> "耐久归零，枪械已报废"
+                    state.awaitingRepairBolt -> "请拉栓完成修复"
+                    severeNeedsInspection -> "请先检视弹仓，再排障"
+                    else -> "当前不需要排障"
+                },
             ),
             GunButtonSpec(
                 GunButtonKey.FIRE_MODE, "切换开火模式",

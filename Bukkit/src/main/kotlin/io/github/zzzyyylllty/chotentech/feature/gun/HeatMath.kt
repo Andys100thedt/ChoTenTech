@@ -17,15 +17,37 @@ import kotlin.math.abs
  * tick3: |4.94-4.88| > 1e-6 → 判定「被外部改过」→ 丢弃镜像并清扳机
  * ```
  *
- * 该分支还会清 `heatLocked` / `forcedStopUntil` 并调用 `GunShoot.resetTrigger`
- * （同时清 `autoFiring` 与 `burstRemaining`），最终表现为：
- * **AUTO / BURST 打不出第二发，热量永远停在某个整数下方不再归零**。
+ * 这会让已经冷却的热量跳回上次落盘值。
  *
  * 修法：镜像额外记录 [HEAT_EPSILON] 意义上的「已落盘值」，只拿它和 NBT 比。
  */
 
 /** 判定热量是否相等的容差（NBT 双精度往返后的最小可比差异）。 */
 const val HEAT_EPSILON: Double = 1e-6
+
+internal fun isCoolingReady(lastShotAtMs: Long, nowMs: Long): Boolean =
+    lastShotAtMs <= 0L || nowMs - lastShotAtMs >= 2000L
+
+/** 每发只增加原配置热量的 60%，含枪型和环境修正。 */
+internal fun heatAfterShot(current: Double, perShot: Double, capacity: Double): Double =
+    (current + perShot.coerceAtLeast(0.0) * 0.6).coerceIn(0.0, capacity)
+
+/** 返回射击后热量对应的额外卡壳百分点。 */
+internal fun extraHeatJamChance(heatRatio: Double): Double {
+    val heat = heatRatio.coerceAtMost(1.0)
+    val from40 = (heat - 0.4).coerceAtLeast(0.0) / 0.3
+    val from70 = (heat - 0.7).coerceAtLeast(0.0) / 0.2
+    val from90 = (heat - 0.9).coerceAtLeast(0.0) / 0.1
+    // 平滑递增，通过 40/70/90/100% 对应的 0/1/4/8 个百分点。
+    return from40 * from40 + (11.0 / 9.0) * from70 * from70 + 1.25 * from90 * from90
+}
+
+internal fun shotJamChance(baseChance: Double, currentHeat: Double, newHeat: Double, capacity: Double): Double {
+    if (currentHeat >= capacity && newHeat >= capacity) return 100.0
+    val heatRatio = newHeat / capacity
+    val extra = if (heatRatio > 0.5) extraHeatJamChance(heatRatio) else 0.0
+    return (baseChance + extra).coerceAtMost(100.0)
+}
 
 /**
  * NBT 里的热量是否已经不是「我们上次写进去的那个值」。

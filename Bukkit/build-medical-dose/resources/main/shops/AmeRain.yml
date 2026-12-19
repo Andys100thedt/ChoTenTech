@@ -1,0 +1,112 @@
+AmeRain:
+  name: "<#DFBD7C>阿梅雨"
+  items:
+    # Lv.1 - 网络设备
+    battery:
+      id: sertraline:battery
+      buy: money:480
+      sell: money:192
+    copper_wire:
+      id: sertraline:copper_wire
+      buy: money:480
+      sell: money:192
+    cpu:
+      id: sertraline:cpu
+      buy: money:900
+      sell: money:360
+    # Lv.1 - 旧件收购
+    plastic:
+      id: sertraline:plastic
+      sell: money:16
+    hard_plastic:
+      id: sertraline:hard_plastic
+      sell: money:64
+    broken_disk:
+      id: sertraline:broken_disk
+      sell: money:16
+    screw:
+      id: sertraline:screw
+      sell: money:12
+    nail:
+      id: sertraline:nail
+      sell: money:12
+    raw_iron:
+      id: sertraline:raw_iron
+      sell: money:48
+    raw_copper:
+      id: sertraline:raw_copper
+      sell: money:44
+    raw_gold:
+      id: sertraline:raw_gold
+      sell: money:60
+    raw_coal:
+      id: sertraline:raw_coal
+      sell: money:40
+    # Lv.2 - 通信设备
+    advanced_wifi_sender:
+      id: sertraline:advanced_wifi_sender
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:480
+    radio:
+      id: sertraline:radio
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 3
+        player-reset: 24h
+      buy: money:3000
+    phone:
+      id: sertraline:phone
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:900
+    # Lv.2 - 电子元件
+    graphics_card:
+      id: sertraline:graphics_card
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3200
+    3d_vision_glasses:
+      id: sertraline:3d_vision_glasses
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3000
+    # Lv.3 - 高级设备
+    pro_ai_core:
+      id: sertraline:pro_ai_core
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:7000
+    # Lv.3 - 解锁商品
+    advanced_ai_core:
+      id: sertraline:advanced_ai_core
+      requirements:
+        - mode: quest
+          value: InternetTravel2
+          display: "需要完成任务「互联网之旅 II」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:3400

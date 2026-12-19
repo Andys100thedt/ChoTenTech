@@ -28,6 +28,7 @@ import io.github.zzzyyylllty.chotentech.function.HealthAnimationManager
 import io.github.zzzyyylllty.chotentech.function.MetaManager
 import io.github.zzzyyylllty.chotentech.function.RankManager
 import io.github.zzzyyylllty.chotentech.function.WeightManager
+import io.github.zzzyyylllty.chotentech.manager.AttributeManager
 import io.github.zzzyyylllty.chotentech.data.PlayerDataManager
 import taboolib.platform.compat.replacePlaceholder
 import kotlin.math.floor
@@ -115,6 +116,41 @@ object CTTPapiHook : PlaceholderExpansion() {
             "maxsanity" -> return (round((player?.getData()?.effectiveMaxSanity ?: 0.0)*100)/100).toString()
             "sanityregen" -> return (round((player?.getData()?.effectiveSanityRegeneration ?: 0.0)*100)/100).toString()
             "darkness" -> return (round((player?.getData()?.darkness ?: 0.0)*100)/100).toString()
+            "tacticalhud" -> {
+                val target = player ?: return ""
+                return when (list.getOrNull(1)) {
+                    "frame" -> TacticalHud.frame(target).toString()
+                    "stamina", "handstamina" -> {
+                        val data = target.getData() ?: return "0"
+                        val hand = list[1] == "handstamina"
+                        val current = if (hand) data.handStamina else data.stamina
+                        val max = if (hand) data.maxHandStamina else data.maxStamina
+                        if (!current.isFinite() || !max.isFinite() || max <= 0.0) "0"
+                        else (current / max * 100.0).coerceIn(0.0, 100.0).toString()
+                    }
+                    "limb" -> TacticalHud.limbBand(target, list.getOrNull(2).orEmpty())
+                    "limbhealth" -> TacticalHud.health(target, list.drop(2).joinToString("_")).toString()
+                    "limbstate" -> TacticalHud.healthState(target, list.drop(2).joinToString("_"))
+                    "limbvisual" -> TacticalHud.visualBand(target, list.drop(2).joinToString("_")).toString()
+                    "effecticon", "effectcount" -> {
+                        val slot = list.getOrNull(2)?.toIntOrNull() ?: return ""
+                        val effect = TacticalHud.effect(target, slot) ?: return ""
+                        if (list[1] == "effecticon") effect.glyph else effect.label
+                    }
+                    "level" -> {
+                        val level = target.getData()?.activeLevel ?: return "未知层级"
+                        val number = level.number
+                        TacticalHud.fitLine(if (number == null) level.name else "Level $number · ${level.name}", 138)
+                    }
+                    "difficulty" -> TacticalHud.fitLine(target.getData()?.activeLevel?.survivalDifficulty?.classname ?: "未知", 90)
+                    "coords" -> target.location.let { location ->
+                        TacticalHud.fitLine("X ${location.blockX} Y ${location.blockY} Z ${location.blockZ}", 138)
+                    }
+                    "heat", "heatstate", "heatlabel", "notice", "noticefirst", "noticesecond" ->
+                        io.github.zzzyyylllty.chotentech.feature.gun.GunHud.placeholder(target, list[1])
+                    else -> ""
+                }
+            }
             "maxdarkness" -> return (round((player?.getData()?.effectiveMaxDarkness ?: 0.0)*100)/100).toString()
             "hppercent" -> return player?.let { (it.health/(it.getAttribute(Attribute.MAX_HEALTH)?.value ?: 20.0)*100).toString() } ?: "50"
             "hpanimated" -> return player?.let { "%.1f".format(HealthAnimationManager.getDisplayHealth(it)).removeSuffix(".0") } ?: "0"
@@ -149,11 +185,21 @@ object CTTPapiHook : PlaceholderExpansion() {
                 return (current/max*100).toString()
             }
             "toughness" -> {
-                val body = player?.getData()?.bodyHealth ?: return "0"
+                val p = player ?: return "0"
+                val body = p.getData()?.bodyHealth ?: return "0"
                 val partId = list.getOrNull(1)?.uppercase()
                 if (partId == null) return body.toughnessPercentage.toString()
+                // %chotentech_toughness_regen%：每秒韧性恢复总量（toughness_regen 属性实际值）。
+                if (partId == "REGEN" && list.size == 2) {
+                    return AttributeManager.getRegenPerSecond(p, "toughness_regen").toString()
+                }
                 val part = body.parts[partId] ?: return "0"
-                return (if (list.getOrNull(2)?.lowercase() == "max") part.maxToughness else part.toughness).toString()
+                return when (list.getOrNull(2)?.lowercase()) {
+                    // %chotentech_toughness_HEAD_regen%：该部位未损毁时每秒额外恢复的韧性。
+                    "regen" -> AttributeManager.getAttributeValue(p, "toughness_${partId.lowercase()}_regen").toString()
+                    "max" -> part.maxToughness.toString()
+                    else -> part.toughness.toString()
+                }
             }
             "water" -> {
                 val body = player?.getData()?.bodyHealth ?: return "0"
@@ -192,12 +238,11 @@ object CTTPapiHook : PlaceholderExpansion() {
                 when (list.getOrNull(1)?.lowercase()) {
                     "lowest" -> return "%.1f".format(lowest).removeSuffix(".0")
                     "avg" -> return "%.1f".format(avg).removeSuffix(".0")
-                    "malnutrition" -> return (lowest < 20.0).toString()
+                    "malnutrition" -> return NutritionManager.isMalnourished(data).toString()
                     "deficient" -> return listOfNotNull(
-                        if (grain < 20) "谷物" else null,
-                        if (vitamin < 20) "维生素" else null,
-                        if (protein < 20) "蛋白质" else null,
-                        if (fat < 20) "脂肪" else null
+                        if (grain < NutritionManager.DEFICIENCY_THRESHOLD) "谷物" else null,
+                        if (vitamin < NutritionManager.DEFICIENCY_THRESHOLD) "维生素" else null,
+                        if (protein < NutritionManager.DEFICIENCY_THRESHOLD) "蛋白质" else null
                     ).joinToString(",").ifEmpty { "正常" }
                     "grain" -> return "%.1f".format(grain).removeSuffix(".0")
                     "vitamin" -> return "%.1f".format(vitamin).removeSuffix(".0")
@@ -343,7 +388,7 @@ object CTTPapiHook : PlaceholderExpansion() {
                         val activeVanilla = player.activePotionEffects
                             .filter { it.type !in coveredVanilla }
 
-                        val hasMalnutrition = data.grain < 20 || data.vitamin < 20 || data.protein < 20 || data.fat < 20
+                        val hasMalnutrition = NutritionManager.isMalnourished(data)
 
                         if (groupedCustom.isEmpty() && activeVanilla.isEmpty() && !hasMalnutrition) return "无效果"
 
@@ -388,7 +433,7 @@ object CTTPapiHook : PlaceholderExpansion() {
                         val activeVanilla = player.activePotionEffects
                             .filter { it.type !in coveredVanilla }
 
-                        val hasMalnutrition = data.grain < 20 || data.vitamin < 20 || data.protein < 20 || data.fat < 20
+                        val hasMalnutrition = NutritionManager.isMalnourished(data)
 
                         if (groupedCustom.isEmpty() && activeVanilla.isEmpty() && !hasMalnutrition) return ""
 
@@ -743,7 +788,6 @@ fun String.numberFormat(): String {
  * 格式化状态显示。
  * 正常站立时显示百分比，下蹲时显示具体数值。
  * 颜色阈值适用范围:
- *   injury(内外伤): >=99绿 / 75白 / 50黄 / <50红
  *   sanity(精神):  >90绿 / 30白 / 10黄 / <10红
  */
 private fun formatStatDisplay(player: Player, current: Double, max: Double,
@@ -839,7 +883,8 @@ private val STATUS_EFFECT_DISPLAY = mapOf(
     PENETRATION to "贯穿", DIZZINESS to "晕眩", SHOCK_SEQUELA to "休克后遗症",
     MINOR_BLEED to "小出血", MAJOR_BLEED to "大出血", WOUND to "创口",
     TINNITUS to "耳鸣", BLACKOUT to "眼部发黑", TREMOR to "颤动",
-    DEHYDRATION to "脱水", SEVERE_DEHYDRATION to "严重脱水", FLASH to "闪光"
+    DEHYDRATION to "脱水", SEVERE_DEHYDRATION to "严重脱水", FLASH to "闪光",
+    ADRENALINE to "肾上腺素", RADIATION to "辐射", DEAFNESS to "失聪"
 )
 
 /** 自定义状态效果颜色 */
@@ -854,7 +899,8 @@ private val EFFECT_COLOR = mapOf(
     PAIN_RELIEF to "<#ade4ad>",
     HOUND_VIRUS to "<#e4ade4>",
     IMMUNITY to "<#ade4ad>",
-    STAMINA_REGEN to "<#ade4ad>"
+    STAMINA_REGEN to "<#ade4ad>",
+    ADRENALINE to "<#e4adad>", RADIATION to "<#c6d88a>", DEAFNESS to "<#c9c9c9>"
 )
 
 /** 原版药水效果中文显示名 */
@@ -932,7 +978,7 @@ private val VANILLA_EFFECT_COLOR = mapOf(
 )
 
 /** 自定义效果覆盖的原版效果（避免重复显示） */
-private val CUSTOM_COVERED_VANILLA = mapOf(
+internal val CUSTOM_COVERED_VANILLA = mapOf(
     PAIN to setOf(PotionEffectType.SLOWNESS, PotionEffectType.MINING_FATIGUE),
     MUSCLE_WEAKNESS to setOf(PotionEffectType.WEAKNESS)
 )

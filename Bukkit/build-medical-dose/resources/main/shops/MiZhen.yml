@@ -1,0 +1,104 @@
+MiZhen:
+  name: "<#DFBD7C>米真"
+  items:
+    # Lv.1 - 基础材料
+    coal:
+      id: sertraline:coal
+      buy: point:11
+      sell: point:4
+    charcoal:
+      id: sertraline:charcoal
+      buy: point:10
+      sell: point:4
+    flint:
+      id: sertraline:flint
+      buy: point:10
+      sell: point:4
+    matches:
+      id: sertraline:matches
+      buy: point:4
+      sell: point:2
+    tape:
+      id: sertraline:tape
+      buy: point:4
+      sell: point:2
+    flint_sharp:
+      id: sertraline:flint_sharp
+      buy: point:30
+      sell: point:12
+    # Lv.1 - 旧物收购
+    rag:
+      id: sertraline:rag
+      sell: point:2
+    dust:
+      id: sertraline:dust
+      sell: point:0
+    bone:
+      id: sertraline:bone
+      sell: point:1
+    nail:
+      id: sertraline:nail
+      sell: point:1
+    screw:
+      id: sertraline:screw
+      sell: point:1
+    leather_unprocessed:
+      id: sertraline:leather_unprocessed
+      sell: point:2
+    # Lv.2 - 锭材
+    copper_ingot:
+      id: sertraline:copper_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:13
+    iron_ingot:
+      id: sertraline:iron_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:6
+    bronze_ingot:
+      id: sertraline:bronze_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:24
+    brass_ingot:
+      id: sertraline:brass_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:26
+    basic_alloy_ingot:
+      id: sertraline:basic_alloy_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:22
+    steel_ingot:
+      id: sertraline:steel_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:40
+    gold_ingot_medium:
+      id: sertraline:gold_ingot_medium
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:34
+    gold_ingot_high:
+      id: sertraline:gold_ingot_high
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:90

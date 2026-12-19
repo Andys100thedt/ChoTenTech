@@ -1,0 +1,54 @@
+BoFeng:
+  name: "<#DFBD7C>波风"
+  queue: 8
+  recipes:
+    cooked_porkchop:
+      id: sertraline:cooked_porkchop
+      buy:
+        - sertraline:porkchop:1
+        - money:30
+      time: 20
+    cooked_beef:
+      id: sertraline:cooked_beef
+      buy:
+        - sertraline:beef:1
+        - money:30
+      time: 22
+    cooked_chicken:
+      id: sertraline:cooked_chicken
+      buy:
+        - sertraline:chicken:1
+        - money:30
+      time: 20
+    cooked_mutton:
+      id: sertraline:cooked_mutton
+      buy:
+        - sertraline:mutton:1
+        - money:30
+      time: 22
+    bread:
+      id: sertraline:bread
+      buy:
+        - sertraline:wheat:1
+        - money:10
+      time: 25
+    emergency_water_pack:
+      id: sertraline:emergency_water_pack
+      buy:
+        - sertraline:glass_bottle:1
+        - sertraline:rag:1
+        - money:50
+      time: 40
+    jerky:
+      id: sertraline:jerky
+      buy:
+        - sertraline:porkchop:1
+        - money:30
+      time: 35
+    honey:
+      id: sertraline:honey
+      buy:
+        - sertraline:berry:4
+        - sertraline:sugar_cane:1
+        - money:140
+      time: 120

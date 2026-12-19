@@ -1,0 +1,149 @@
+ZhiChen:
+  name: "<#DFBD7C>知陈"
+  items:
+    # Lv.1 - 杂货
+    coal:
+      id: sertraline:coal
+      buy: money:110
+      sell: money:44
+    charcoal:
+      id: sertraline:charcoal
+      buy: money:100
+      sell: money:40
+    flint:
+      id: sertraline:flint
+      buy: money:100
+      sell: money:40
+    matches:
+      id: sertraline:matches
+      buy: money:40
+      sell: money:16
+    lighter:
+      id: sertraline:lighter
+      buy: money:45
+      sell: money:18
+    tape:
+      id: sertraline:tape
+      buy: money:40
+      sell: money:16
+    # Lv.1 - 材料回收
+    raw_iron:
+      id: sertraline:raw_iron
+      sell: money:48
+    raw_copper:
+      id: sertraline:raw_copper
+      sell: money:44
+    raw_gold:
+      id: sertraline:raw_gold
+      sell: money:60
+    bone:
+      id: sertraline:bone
+      sell: money:14
+    hound_paw:
+      id: sertraline:hound_paw
+      sell: money:18
+    # Lv.2 - 燧石装备
+    flint_sword:
+      id: sertraline:flint_sword
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:120
+    flint_pickaxe:
+      id: sertraline:flint_pickaxe
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:110
+    flint_axe:
+      id: sertraline:flint_axe
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:110
+    flint_shovel:
+      id: sertraline:flint_shovel
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:100
+    # Lv.2 - 皮革装备
+    leather_helmet:
+      id: sertraline:leather_helmet
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:90
+    leather_chestplate:
+      id: sertraline:leather_chestplate
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:120
+    leather_leggings:
+      id: sertraline:leather_leggings
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:105
+    leather_boots:
+      id: sertraline:leather_boots
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:80
+    # Lv.3 - 铁制装备
+    iron_sword:
+      id: sertraline:iron_sword
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      buy: money:8000
+    iron_helmet:
+      id: sertraline:iron_helmet
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      buy: money:7200
+    iron_chestplate:
+      id: sertraline:iron_chestplate
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      buy: money:9600
+    iron_leggings:
+      id: sertraline:iron_leggings
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      buy: money:8400
+    iron_boots:
+      id: sertraline:iron_boots
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      buy: money:6400
+    # Lv.3 - 解锁商品
+    damascus_steel_ingot:
+      id: sertraline:damascus_steel_ingot
+      requirements:
+        - mode: quest
+          value: ScrapMetal
+          display: "需要完成任务「废金属」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:1200

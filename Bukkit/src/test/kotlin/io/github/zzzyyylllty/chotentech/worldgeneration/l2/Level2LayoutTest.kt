@@ -1,8 +1,5 @@
 package io.github.zzzyyylllty.chotentech.worldgeneration.l2
 
-import kotlin.math.abs
-import kotlin.math.sign
-import org.bukkit.block.data.Rail
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -12,8 +9,8 @@ class Level2LayoutTest {
     fun `rooms and corridors do not leave sealed pockets at chunk borders`() {
         val start = -8 * Level2Layout.GRID_SIZE + Level2Layout.JUNCTION - 4
         val size = 16 * Level2Layout.GRID_SIZE + 9
-        for (seed in listOf(42L, -7607734702912L, 0L)) {
-            val layout = Level2Layout(seed)
+        for (seed in listOf(42L, -7607734702912L, 0L)) for (deck in 0 until Level2Terrain.LEVEL_COUNT) {
+            val layout = Level2Layout(seed, deck)
             val spaces = Array(size) { x -> Array(size) { z -> layout.column(start + x, start + z).space } }
             val reached = Array(size) { BooleanArray(size) }
             val queue = ArrayDeque<Int>()
@@ -59,12 +56,12 @@ class Level2LayoutTest {
     }
 
     @Test
-    fun `the central highway has a ten block cross section in both directions`() {
+    fun `the railway reserves a twenty block cross section in both directions`() {
         val layout = Level2Layout(42L)
         for (along in -288..288) {
-            if (along in -5..4) continue // At the central intersection the other arm is also open.
-            for (offset in -8..8) {
-                val highway = offset in -5..4
+            if (along in -10..9) continue // At the central intersection the other arm is also open.
+            for (offset in -13..13) {
+                val highway = offset in -10..9
                 assertEquals(highway, layout.column(offset, along).space == Level2Space.RAILWAY)
                 assertEquals(highway, layout.column(along, offset).space == Level2Space.RAILWAY)
             }
@@ -72,7 +69,7 @@ class Level2LayoutTest {
     }
 
     @Test
-    fun `corridor segments are three to five blocks wide away from junctions`() {
+    fun `brick corridors have four walking lanes and other themes have two`() {
         val layout = Level2Layout(42L)
         val widths = mutableSetOf<Int>()
         val grid = Level2Layout.GRID_SIZE
@@ -80,9 +77,10 @@ class Level2LayoutTest {
             val x = cellX * grid + Level2Layout.JUNCTION
             val z = cellZ * grid + Level2Layout.JUNCTION
             for (vertical in listOf(false, true)) {
-                val widthsAlong = (6..grid - 6).mapNotNull { along ->
+                val clearance = Level2Stairwell.RADIUS + 1
+                val widthsAlong = (clearance..grid - clearance).mapNotNull { along ->
                     val longitudinal = if (vertical) z + along else x + along
-                    if (longitudinal in -5..4) return@mapNotNull null
+                    if (longitudinal in Level2Railway.OFFSETS) return@mapNotNull null
                     // Cave domains replace the industrial segment with an organic network.
                     if ((-3..3).any { offset ->
                         if (vertical) layout.isCaveDomain(x + offset, z + along)
@@ -98,157 +96,103 @@ class Level2LayoutTest {
                 assertEquals(1, widthsAlong.size)
                 val width = widthsAlong.single()
                 if (width != 0) {
-                    assertTrue(width in 3..5)
+                    assertEquals(layout.corridorTheme(x, z, vertical).lanes.count(), width)
                     widths += width
                 }
             }
         }
-        assertEquals(setOf(3, 4, 5), widths)
+        assertEquals(setOf(2, 4), widths)
     }
 
     @Test
-    fun `compact rooms hold reproducible irregular machine piles away from doorways`() {
+    fun `room coordinates and materials are consistent across chunks`() {
         val layout = Level2Layout(42L)
-        val secondLayout = Level2Layout(42L)
         val grid = Level2Layout.GRID_SIZE
-        var piles = 0
-        var splitAcrossChunks = false
-        val footprints = mutableSetOf<Set<Pair<Int, Int>>>()
+        val styles = mutableSetOf<Level2Theme>()
+        var roomsCrossingChunks = 0
         for (cellX in -8..8) for (cellZ in -8..8) {
             val x = cellX * grid + Level2Layout.JUNCTION
             val z = cellZ * grid + Level2Layout.JUNCTION
-            val room = buildSet {
-                for (dx in 0 until grid) for (dz in 0 until grid) {
-                    if (layout.column(x + dx, z + dz).space == Level2Space.ROOM) add(x + dx to z + dz)
-                }
+            val footprint = mutableSetOf<Pair<Int, Int>>()
+            val regions = mutableSetOf<Level2Region>()
+            val chunks = mutableSetOf<Pair<Int, Int>>()
+            for (wx in x until x + grid) for (wz in z until z + grid) {
+                val column = layout.column(wx, wz)
+                if (column.space != Level2Space.ROOM) continue
+                val position = requireNotNull(layout.roomPosition(wx, wz))
+                assertEquals(if (position.turns % 2 == 0) position.spec.width else position.spec.depth, position.width)
+                assertEquals(if (position.turns % 2 == 0) position.spec.depth else position.spec.width, position.depth)
+                assertTrue(footprint.add(position.x to position.z))
+                assertEquals(column.region.theme.roof, column.ceiling)
+                chunks += Math.floorDiv(wx, 16) to Math.floorDiv(wz, 16)
+                regions += column.region
             }
-            if (room.isEmpty()) continue
-            val width = room.map { it.first }.toSet().size
-            val depth = room.map { it.second }.toSet().size
-            assertTrue(width in 7..12 && depth in 7..12)
-            assertEquals(width * depth, room.size)
-            for (floor in 0..2) {
-                val parts = room.mapNotNull { (wx, wz) ->
-                    val part = layout.machineAt(wx, wz, floor)
-                    assertEquals(part, secondLayout.machineAt(wx, wz, floor))
-                    if (part == null) null else {
-                        assertTrue(part.height in 1..3)
-                        assertTrue((-2..2).all { dx -> (-2..2).all { dz -> (wx + dx to wz + dz) in room } })
-                        wx to wz
-                    }
-                }.toSet()
-                if (parts.isEmpty()) continue
-                piles++
-                assertTrue(parts.size in 3..6)
-                assertEquals(parts, reachable(parts.first(), parts))
-                val left = parts.minOf { it.first }
-                val top = parts.minOf { it.second }
-                footprints += parts.map { (wx, wz) -> wx - left to wz - top }.toSet()
-                splitAcrossChunks = splitAcrossChunks ||
-                    parts.map { (wx, wz) -> Math.floorDiv(wx, 16) to Math.floorDiv(wz, 16) }.toSet().size > 1
-            }
+            if (footprint.isEmpty()) continue
+            styles += regions.single().theme
+            if (chunks.size > 1) roomsCrossingChunks++
+            assertEquals((footprint.maxOf { it.first } + 1) * (footprint.maxOf { it.second } + 1), footprint.size)
         }
-        assertTrue(piles > 20)
-        assertTrue(footprints.size > 5)
-        assertTrue(splitAcrossChunks)
+        assertEquals(setOf(Level2Theme.HEAVY, Level2Theme.LIGHT, Level2Theme.BRICK), styles)
+        assertTrue(roomsCrossingChunks > 0)
     }
 
     @Test
-    fun `tracks continue across the negative and positive axes`() {
+    fun `the simulated track pairs turn through every quadrant`() {
         val layout = Level2Layout(42L)
         for (along in listOf(-29_999_985, -97, -96, -17, -16, -4, 4, 15, 16, 96, 97, 29_999_984)) {
-            for (offset in listOf(-3, 3)) {
+            if (along in Level2Railway.OFFSETS) continue
+            for (offset in listOf(-5, -3, 2, 4)) {
                 assertEquals(Level2Space.RAILWAY, layout.column(offset, along).space)
                 assertEquals(Level2Space.RAILWAY, layout.column(along, offset).space)
-                assertEquals(Rail.Shape.NORTH_SOUTH, Level2Terrain.trackShape(offset, along))
-                assertEquals(Rail.Shape.EAST_WEST, Level2Terrain.trackShape(along, offset))
+                assertTrue(Level2Railway.track(offset, along))
+                assertTrue(Level2Railway.track(along, offset))
             }
         }
-        assertEquals(Rail.Shape.NORTH_WEST, Level2Terrain.trackShape(-3, -3))
-        assertEquals(Rail.Shape.NORTH_EAST, Level2Terrain.trackShape(3, -3))
-        assertEquals(Rail.Shape.SOUTH_WEST, Level2Terrain.trackShape(-3, 3))
-        assertEquals(Rail.Shape.SOUTH_EAST, Level2Terrain.trackShape(3, 3))
+        val endpoints = listOf(-5 to 4, -3 to 2)
+        for ((negative, positive) in endpoints) {
+            for (x in listOf(negative, positive)) for (z in listOf(negative, positive)) {
+                assertTrue(Level2Railway.track(x, z))
+                assertTrue(Level2Railway.track(x, z + if (z < 0) -1 else 1))
+                assertTrue(Level2Railway.track(x + if (x < 0) -1 else 1, z))
+            }
+        }
     }
 
     @Test
-    fun `stairwells have connected entries and deterministic footprints`() {
+    fun `stairwells keep one circular footprint through every deck while the layouts vary`() {
         for (seed in listOf(42L, -7607734702912L)) {
-            val layout = Level2Layout(seed)
-            val stairwells = buildList {
-                for (cellX in -12..12) for (cellZ in -12..12) {
-                    layout.stairwellAnchor(cellX, cellZ)?.let { add(it) }
-                }
-            }
-            assertTrue(stairwells.size >= 8, "Expected several stairwells for seed $seed")
-            for (stairwell in stairwells.take(12)) {
-                assertEquals(stairwell, layout.stairwellAt(stairwell.anchorX, stairwell.anchorZ))
-                assertTrue(layout.column(stairwell.anchorX, stairwell.anchorZ).space == Level2Space.STAIRWELL)
-                assertTrue(layout.column(stairwell.anchorX, stairwell.anchorZ).space != Level2Space.RAILWAY)
-                for (dx in -Level2Layout.STAIRWELL_RADIUS..Level2Layout.STAIRWELL_RADIUS) {
-                    for (dz in -Level2Layout.STAIRWELL_RADIUS..Level2Layout.STAIRWELL_RADIUS) {
-                        assertEquals(
-                            Level2Space.STAIRWELL,
-                            layout.column(stairwell.anchorX + dx, stairwell.anchorZ + dz).space,
-                            "Stairwell footprint changed at (${stairwell.anchorX + dx}, ${stairwell.anchorZ + dz})",
-                        )
+            val layouts = Array(Level2Terrain.LEVEL_COUNT) { Level2Layout(seed, it) }
+            var anchors = 0
+            val differences = IntArray(layouts.size - 1)
+            for (cellX in -6..6) for (cellZ in -6..6) {
+                val first = layouts[0].stairwellAnchor(cellX, cellZ)
+                assertTrue(layouts.all { it.stairwellAnchor(cellX, cellZ) == first })
+                if (first != null) {
+                    anchors++
+                    val radius = Level2Stairwell.RADIUS
+                    for (dx in -radius..radius) for (dz in -radius..radius) {
+                        assertTrue(layouts.all {
+                            (it.column(first.anchorX + dx, first.anchorZ + dz).space == Level2Space.STAIRWELL) ==
+                                Level2Stairwell.contains(dx, dz)
+                        })
                     }
                 }
-                val entries = buildList {
-                    for (dx in -4..4) for (dz in -4..4) {
-                        if (layout.stairwellEntryAt(stairwell.anchorX + dx, stairwell.anchorZ + dz) != null) {
-                            add(dx to dz)
+                val x = cellX * Level2Layout.GRID_SIZE + Level2Layout.JUNCTION
+                val z = cellZ * Level2Layout.GRID_SIZE + Level2Layout.JUNCTION
+                for (dx in 0 until Level2Layout.GRID_SIZE step 2) for (dz in 0 until Level2Layout.GRID_SIZE step 2) {
+                    for (deck in 1 until layouts.size) {
+                        val spaces = listOf(layouts[deck - 1].column(x + dx, z + dz).space, layouts[deck].column(x + dx, z + dz).space)
+                        if (spaces[0] != spaces[1] && spaces.any { it == Level2Space.CORRIDOR || it == Level2Space.ROOM }) {
+                            differences[deck - 1]++
                         }
                     }
                 }
-                assertEquals(3, entries.size)
-                val corridors = localCorridors(layout, stairwell, extent = 12)
-                for ((dx, dz) in entries) {
-                    assertTrue(dx to dz in corridors)
-                    // The offset doors turn onto the bypass before joining the arm's centre line.
-                    val arm = if (abs(dx) == 4) 12 * dx.sign to 0 else 0 to 12 * dz.sign
-                    assertTrue(arm in reachable(dx to dz, corridors)) {
-                        "Stairwell entry at ($dx, $dz) is not connected to its corridor"
-                    }
-                }
             }
+            assertTrue(anchors > 3)
+            assertTrue(differences.all { it > 500 }, "Decks repeat the same layout")
         }
     }
 
-    @Test
-    fun `the four corridor arms can meet outside a stairwell at a narrow junction`() {
-        val layout = Level2Layout(42L)
-        val extent = 12
-        val arms = directions.map { (dx, dz) -> dx * extent to dz * extent }
-        val anchor = (-12..12).asSequence().flatMap { x ->
-            (-12..12).asSequence().mapNotNull { z -> layout.stairwellAnchor(x, z) }
-        }.first { stairwell ->
-            arms.all { (dx, dz) -> layout.column(stairwell.anchorX + dx, stairwell.anchorZ + dz).space == Level2Space.CORRIDOR }
-        }
-        val reached = reachable(arms.first(), localCorridors(layout, anchor, extent))
-        assertTrue(reached.containsAll(arms)) { "Corridor arms cut off by stairwell: ${arms - reached}" }
-    }
-
-    private fun localCorridors(layout: Level2Layout, stairwell: Level2Stairwell, extent: Int): Set<Pair<Int, Int>> = buildSet {
-        for (dx in -extent..extent) for (dz in -extent..extent) {
-            if (layout.column(stairwell.anchorX + dx, stairwell.anchorZ + dz).space == Level2Space.CORRIDOR) add(dx to dz)
-        }
-    }
-
-    private fun reachable(start: Pair<Int, Int>, open: Set<Pair<Int, Int>>): Set<Pair<Int, Int>> {
-        if (start !in open) return emptySet()
-        val reached = mutableSetOf(start)
-        val queue = ArrayDeque(reached)
-        while (queue.isNotEmpty()) {
-            val (x, z) = queue.removeFirst()
-            for ((dx, dz) in directions) {
-                val next = (x + dx) to (z + dz)
-                if (next in open && reached.add(next)) queue.addLast(next)
-            }
-        }
-        return reached
-    }
-
-    private val directions = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
 
     @Test
     fun `level two is generated as three vertical floors`() {

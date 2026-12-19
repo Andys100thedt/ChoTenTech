@@ -112,7 +112,7 @@ object WeightManager {
     fun removeAllModifiers() {
         for (uuid in playerTotalWeight.keys) {
             val player = Bukkit.getPlayer(uuid) ?: continue
-            removeWeightModifiers(player)
+            removeWeightModifiers(player, asyncUpdate = false)
         }
         playerTotalWeight.clear()
     }
@@ -127,7 +127,7 @@ object WeightManager {
     )
 
     private fun calculateEffects(player: Player, weight: Double): WeightEffects {
-        val multiplier = AttributeManager.getAttributeValue(player, "weight_limit_multiplier")
+        val multiplier = AttributeManager.getAttributeValue(player, "weight_limit")
             .coerceAtLeast(0.0)
 
         val thresholdLight = 20.0 * multiplier
@@ -222,13 +222,13 @@ object WeightManager {
     }
 
     /** 移除玩家所有负重修饰符 */
-    private fun removeWeightModifiers(player: Player) {
+    private fun removeWeightModifiers(player: Player, asyncUpdate: Boolean = true) {
         val attrData = AttributeManager.getPlayerPersistentData(player.uniqueId)
         val mods = attrData.modifiers.toMutableList()
         if (mods.removeAll { it.uuid in weightModifierUuids }) {
             attrData.modifiers = mods
             AttributeManager.savePlayerData(attrData)
-            AttributeManager.updatePlayer(player)
+            AttributeManager.updatePlayer(player, async = asyncUpdate)
         }
     }
 

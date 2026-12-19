@@ -1,0 +1,92 @@
+Greybird:
+  name: "<#DFBD7C>灰绑"
+  items:
+    # Lv.1 - 基础矿物
+    iron_ingot:
+      id: sertraline:iron_ingot
+      buy: point:6
+      sell: point:2
+    copper_ingot:
+      id: sertraline:copper_ingot
+      buy: point:13
+      sell: point:5
+    silver_ingot:
+      id: sertraline:silver_ingot
+      buy: point:15
+      sell: point:6
+    gold_ingot_low:
+      id: sertraline:gold_ingot_low
+      buy: point:28
+      sell: point:11
+    # Lv.2 - 中级珠宝
+    gold_ingot_medium:
+      id: sertraline:gold_ingot_medium
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:34
+    gold_ingot_high:
+      id: sertraline:gold_ingot_high
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:90
+    synthetic_diamond:
+      id: sertraline:synthetic_diamond
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:38
+    synthetic_ruby:
+      id: sertraline:synthetic_ruby
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:36
+    synthetic_sapphire:
+      id: sertraline:synthetic_sapphire
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:36
+    synthetic_emerald:
+      id: sertraline:synthetic_emerald
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:35
+    # Lv.3 - 高端回收（仅收购）
+    diamond:
+      id: sertraline:diamond
+      sell: point:64
+    ruby:
+      id: sertraline:ruby
+      sell: point:56
+    sapphire:
+      id: sertraline:sapphire
+      sell: point:56
+    emerald:
+      id: sertraline:emerald
+      sell: point:52
+    black_diamond:
+      id: sertraline:black_diamond
+      sell: point:72
+    mythril_ingot:
+      id: sertraline:mythril_ingot
+      sell: point:100
+    ultra_alloy_ingot:
+      id: sertraline:ultra_alloy_ingot
+      sell: point:600
+    rainbow_alloy_ingot:
+      id: sertraline:rainbow_alloy_ingot
+      sell: point:480
+    # Lv.3 - 矿物收购
+    coal:
+      id: sertraline:coal
+      sell: point:4

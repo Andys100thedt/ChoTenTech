@@ -203,6 +203,13 @@ data class PlayerData (
         if (statusEffects == null) statusEffects = mutableListOf()
         if (bodyHealth == null) bodyHealth = PlayerBodyHealth()
         bodyHealth.normalize()
+        if (bodyHealth.water > 0.0) {
+            statusEffects.removeAll { it.type == DEHYDRATION || it.type == SEVERE_DEHYDRATION }
+        } else {
+            statusEffects.toList().filter { it.type == DEHYDRATION || it.type == SEVERE_DEHYDRATION }
+                .forEach { bodyHealth.applyEffect(BodyParts.STOMACH, it.type, it.level, it.remainingDuration) }
+            statusEffects.removeAll { it.type == DEHYDRATION || it.type == SEVERE_DEHYDRATION }
+        }
         if (affection == null) affection = mutableMapOf()
         if (affectionMarks == null) affectionMarks = mutableMapOf()
         if (reputation == null) reputation = mutableMapOf()
@@ -222,6 +229,12 @@ data class PlayerData (
     val allStatusEffects: List<PlayerStatusEffect>
         get() = bodyHealth.parts.values.flatMap { it.effects.values } + statusEffects
 
+    internal fun hasActiveBleeding(): Boolean =
+        bodyHealth.parts.values.any { part ->
+            (part.effects[MINOR_BLEED]?.remainingDuration ?: 0) > 0 ||
+                (part.effects[MAJOR_BLEED]?.remainingDuration ?: 0) > 0
+        } || statusEffects.any { it.remainingDuration > 0 && (it.type == MINOR_BLEED || it.type == MAJOR_BLEED) }
+
     val activeLevel: Level?
         get() = levelsList[activeLevelStr]
 
@@ -229,7 +242,7 @@ data class PlayerData (
     private var _cachedUuid: UUID? = null
 
     // Effective max values — resolve from attribute system when player is online
-    private fun attrMax(attrId: String, fallback: Double): Double {
+    private fun attrMax(attrId: String, fallback: Double, allowZero: Boolean = false): Double {
         var puid = _cachedUuid
         if (puid == null) {
             puid = UUID.fromString(uuid)
@@ -237,12 +250,13 @@ data class PlayerData (
         }
         val p = Bukkit.getPlayer(puid) ?: return fallback
         val v = AttributeManager.getAttributeValue(p, attrId)
-        return if (v > 0.0) v else fallback
+        return if (v > 0.0 || (allowZero && v == 0.0 && AttributeManager.attributeExists(attrId))) v else fallback
     }
 
     val effectiveMaxSanity: Double get() = attrMax("max_sanity", maxSanity)
-    val sanityRegeneration: Double get() = attrMax("sanity_regeneration", defSanityRegen)
-    val effectiveSanityRegeneration: Double get() = sanityRegeneration
+    val sanityRegeneration: Double get() = attrMax("sanity_regen", defSanityRegen)
+    val sanityRegenMultiplier: Double get() = attrMax("sanity_regen_multiplier", 1.0, allowZero = true)
+    val effectiveSanityRegeneration: Double get() = sanityRegeneration * sanityRegenMultiplier
     val effectiveMaxDarkness: Double get() = attrMax("max_darkness", maxDarkness)
     val healthRegen: Double get() = attrMax("health_regen", defHealthRegen)
     val maxStamina: Double get() = attrMax("stamina_max", defMaxStamina)

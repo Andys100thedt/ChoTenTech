@@ -1,0 +1,21 @@
+endurance:
+  display:
+    raw: "Endurance"
+    default: "<#8FD4A6>耐力</#8FD4A6>"
+    legacy: "&a耐力"
+  level:
+    min: 0
+    start: 0
+    max: 100
+    display:
+      0:
+        default: "<#A9B4C3>Lv.%level%</#A9B4C3>"
+    exp:
+      0:
+        type: calculator
+        value: "%level% * 100"
+  gui:
+    material: "SHIELD"
+  agents:
+    onUpgrade:
+      js: |

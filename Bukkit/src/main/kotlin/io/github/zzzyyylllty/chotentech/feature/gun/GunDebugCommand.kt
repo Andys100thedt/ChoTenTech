@@ -1,4 +1,4 @@
-﻿package io.github.zzzyyylllty.chotentech.feature.gun
+package io.github.zzzyyylllty.chotentech.feature.gun
 
 import io.github.zzzyyylllty.chotentech.command.createModernHelper
 import io.github.zzzyyylllty.chotentech.data.HandStamina
@@ -32,6 +32,8 @@ import java.util.Locale
  * | `/ctt gun info [id]` | 注册表概览 / 单个 ID 的解析结果 |
  * | `/ctt gun give <id> [n] [level]` | 用 Sertraline 构建物品 |
  * | `/ctt gun fill <ammo> [n]` | 往手持枪械的 `magAmmo` 压弹（调试） |
+ * | `/ctt gun fillgun <mag> <ammo> [n]` | 给手持枪械设置弹匣和子弹，默认装满 |
+ * | `/ctt gun fillmag <ammo> [n]` | 给手持弹匣设置子弹，默认装满 |
  * | `/ctt gun state` | 打印手持枪械的 NBT + 运行时状态 |
  * | `/ctt gun instantreload` | 跳过读条瞬间完成一次标准换弹（旧名 `reload` 保留为弃用别名） |
  * | `/ctt gun menu` | 打开手持物对应的菜单 |
@@ -53,6 +55,16 @@ object GunDebugCommand {
 
     @CommandBody
     val main = mainCommand { createModernHelper() }
+
+    @CommandBody(permission = PERMISSION)
+    val viewmodel = subCommand {
+        execute<Player> { player, _, _ ->
+            player.sendComponent(
+                if (GunDisplayView.toggle(player)) "已启用 AR-556 和医疗包的展示实体渲染。"
+                else "已切回 AR-556 和医疗包的原版手持渲染。"
+            )
+        }
+    }
 
     // ==================== /ctt gun info ====================
 
@@ -176,6 +188,43 @@ object GunDebugCommand {
                 suggestion<CommandSender> { _, _ -> listOf("1", "8", "16", "30") }
             }
             suggestion<CommandSender> { _, _ -> GunRegistry.allIds() }
+        }
+    }
+
+    /** 指定弹匣和弹种，直接装填手持枪械；省略发数时装满。 */
+    @CommandBody(permission = PERMISSION, aliases = ["fill-gun"])
+    val fillgun = subCommand {
+        dynamic("mag_id") {
+            suggestion<CommandSender> { _, _ -> GunRegistry.allIds().filter { GunRegistry.mag(it) != null } }
+            dynamic("ammo_id") {
+                suggestion<CommandSender> { _, _ -> GunRegistry.allIds().filter { GunRegistry.ammo(it) != null } }
+                execute<CommandSender> { sender, context, _ ->
+                    GunQuickLoad.load(sender, context["mag_id"], context["ammo_id"], null)
+                }
+                dynamic("count") {
+                    suggestion<CommandSender> { _, _ -> listOf("1", "8", "16", "30") }
+                    execute<CommandSender> { sender, context, _ ->
+                        GunQuickLoad.load(sender, context["mag_id"], context["ammo_id"], context["count"].toIntOrNull() ?: -1)
+                    }
+                }
+            }
+        }
+    }
+
+    /** 指定弹种，直接装填手持弹匣；省略发数时装满。 */
+    @CommandBody(permission = PERMISSION, aliases = ["fill-mag"])
+    val fillmag = subCommand {
+        dynamic("ammo_id") {
+            suggestion<CommandSender> { _, _ -> GunRegistry.allIds().filter { GunRegistry.ammo(it) != null } }
+            execute<CommandSender> { sender, context, _ ->
+                GunQuickLoad.load(sender, null, context["ammo_id"], null)
+            }
+            dynamic("count") {
+                suggestion<CommandSender> { _, _ -> listOf("1", "8", "16", "30") }
+                execute<CommandSender> { sender, context, _ ->
+                    GunQuickLoad.load(sender, null, context["ammo_id"], context["count"].toIntOrNull() ?: -1)
+                }
+            }
         }
     }
 
@@ -306,7 +355,7 @@ object GunDebugCommand {
 
         if (lines.isEmpty()) {
             return "<#E08A98>未找到 <#EFDF8F>$id <#E08A98>的 gun / mag / ammo / addon / armor 配置" +
-                "<#A9B4C3>（若刚改过物品配置，先执行 <#EFDF8F>/ctt reload<#A9B4C3> 重建注册表）"
+                "<#A9B4C3>（若刚改过物品配置，请重载 <#EFDF8F>Sertraline<#A9B4C3>，注册表会自动更新）"
         }
         return lines.joinToString("\n")
     }
@@ -348,8 +397,8 @@ object GunDebugCommand {
             appendLine("  <#A9B4C3>配件槽 <#F2F5FA>${listText(gun.addonSlots)}")
             appendLine(
                 "  <#A9B4C3>过热 容量 <#EFDF8F>${num(gun.heatCapacity)}" +
-                    " <#6E7A8C>|</#6E7A8C> <#A9B4C3>每发 <#EFDF8F>${num(gun.heatPerShot)}" +
-                    " <#6E7A8C>|</#6E7A8C> <#A9B4C3>每tick冷却 <#EFDF8F>${num(gun.heatCoolPerTick)}" +
+                    " <#6E7A8C>|</#6E7A8C> <#A9B4C3>每发 <#EFDF8F>${num(heatAfterShot(0.0, gun.heatPerShot, gun.heatCapacity))}" +
+                    " <#6E7A8C>|</#6E7A8C> <#A9B4C3>每tick冷却 <#EFDF8F>${num(gun.heatCoolPerTick * GunHeatTracker.COOLING_MULTIPLIER)}" +
                     " <#6E7A8C>|</#6E7A8C> <#A9B4C3>卡壳率 <#EFDF8F>${num(gun.jamChance)}%"
             )
             appendLine(
@@ -697,8 +746,7 @@ object GunDebugCommand {
                 )
                 appendLine(
                     "  <#A9B4C3>lastShotTick=<#F2F5FA>${playerState.lastShotTick}" +
-                        " <#6E7A8C>|</#6E7A8C> <#A9B4C3>jammedUntil=<#F2F5FA>${playerState.jammedUntil}" +
-                        " <#6E7A8C>|</#6E7A8C> <#A9B4C3>forcedStopUntil=<#F2F5FA>${playerState.forcedStopUntil}"
+                        " <#6E7A8C>|</#6E7A8C> <#A9B4C3>jammedUntil=<#F2F5FA>${playerState.jammedUntil}"
                 )
                 appendLine("  <#A9B4C3>飞行中子弹 <#F2F5FA>${GunBallistics.size()}")
                 // 命中链路计数：哪一环是 0，就断在哪一环
@@ -756,7 +804,7 @@ object GunDebugCommand {
                 append("  <#A9B4C3>水平抖动 <#F2F5FA>${patternText(gun.shakePattern)} " +
                     "<#6E7A8C>(键=第几发，正=右 负=左)</#6E7A8C>").append("\n")
                 // 手部体力：上限来自属性 hand_stamina_max，回复速率 = 上限 × 5%/s × 属性倍率，
-                // 且最后一次消耗后要静默 5 秒（gun-mechanism.yml: stamina.regen-*）
+                // 且最后一次消耗后要等恢复冷却结束（gun-mechanism.yml: stamina.regen-*）
                 val data = player.getData()
                 if (data != null) {
                     val stamMax = HandStamina.max(data)

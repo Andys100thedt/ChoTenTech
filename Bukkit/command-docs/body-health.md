@@ -11,7 +11,10 @@
 扩散按来源部位倍率均分给未损毁部位，接收部位再被打穿时继续扩散；只扣韧性，不重复扣玩家血量。
 所有部位损毁时停止分摊剩余韧性伤害，玩家仍按血量和倒地流程处理。
 枪械使用弹道命中位置，近战使用攻击者视线与目标包围盒交点。
-环境伤害权重由 `body-health.yml` 的 `damage-distribution` 指定并归一化；未指定时伤害分配给身体。
+环境伤害倍率由 `body-health.yml` 的 `damage-distribution` 指定，**不做归一化**：
+每个部位承受 `事件伤害 × 倍率`（韧性消耗即此值，血量伤害再按受击前韧性百分比减伤），
+倍率总和可以大于 1。例如 `FALL: {BODY: 0.1, STOMACH: 0.2, LLEG: 3.5, RLEG: 3.5}` 时，
+10 点摔落伤害会让左腿/右腿各承受 35、胃部 2、身体 1；写 `0.0` 表示该部位不承受。未指定 cause 时伤害分配给身体。
 `bypass-causes` 配置绕过韧性的原因。溺水默认全到头部，摔落到双腿，爆炸均分七部位。
 
 请在 Bukkit 主线程调用接口：
@@ -91,6 +94,23 @@ knife_surgical:
 各部位最大韧性属性：`toughness_head_max`、`toughness_body_max`、`toughness_stomach_max`、
 `toughness_larm_max`、`toughness_rarm_max`、`toughness_lleg_max`、`toughness_rleg_max`。
 最大水分属性为 `water_max`。最大值变化保持当前百分比；损毁部位仍为零。
+
+每秒韧性恢复由两组属性驱动（均默认 0，可被装备 / 药剂修饰符叠加）：
+
+| 属性 | 含义 |
+| --- | --- |
+| `toughness_regen` | **总量**，平分给当前所有未损毁部位 |
+| `toughness_head_regen` 等七个 | 该部位**未损毁**时每秒额外恢复的韧性 |
+
+损毁部位既不参与平分、也不吃自己的 `_regen`：它们的份额会被其它未损毁部位均分，
+因此全部损毁的极端情况下恢复属性完全无效（复原只能靠手术）。满韧性的部位只吃到差值，
+多余的量不会溢出给其它部位。
+
+恢复类针剂（`consumables/injectors.yml`）用 `effect: modifier` + `modifier: toughness_regen`
+挂临时值，例如 `zako_healer_injector` 为 0.8/秒 × 40 秒、`etg_injector` 1.0/秒 × 60 秒、
+`inocentia_injector` 1.5/秒 × 60 秒、`golden_apple_injector` 0.4/秒 × 300 秒、
+`adrenaline_injector` 0.5/秒 × 20 秒。
+
 内伤/外伤字段、属性、命令、药品效果及占位符已经移除，旧存档的对应 JSON 字段被忽略。
 头部损毁立即扣 10% 血量上限，每 5 秒增加 1%，总计最多 30%。恢复时立即返还 15%，剩余每 4 秒返还 1%。
 身体损毁立即扣 10%，每 20 秒增加 1%，400 秒达到 30%。恢复时立即返还 10%，剩余每 10 秒返还 1%。
@@ -105,7 +125,6 @@ akacandy_medkit:
   maxheal: 200
   healspeed: 25
   healrate: 1
-  hpleast: 85
   time: {pre: 3, per: 1, post: 1.5}
   cost: {food: 0, san: 0}
   removedebuff:
@@ -114,30 +133,39 @@ akacandy_medkit:
     fracture: 50
 ```
 
-右键打开 Dialog。每个部位有两个按钮，外加快速治疗与仅回血：
+医疗包**不再直接恢复生命**，只负责移除伤势与恢复韧性。右键打开 Dialog：
 
-- `头部 45/45 正常` —— 只做 ①②：移除伤势、恢复韧性。
-- `头部 45/45 正常 ＋血量` —— ①②③ 连做：该部位韧性回满后，用当轮剩余额度继续恢复血量。
-- `快速治疗受损部位` —— 按分数选一个未损毁部位，只做 ①②。
-- `快速治疗，随后恢复血量` —— 同上，再执行 ③。
-- `仅恢复血量（需全身韧性>85%）` —— 跳过 ①②，只做 ③。
-
-`＋血量` 与「仅恢复血量」按钮只在 `hpleast >= 0` 时出现；不满足门槛时按下会提示具体原因
-（未过门槛 / 血量已满 / 该包不支持回血）。
+- `头部 45/45 正常` —— ① 移除该部位的配置伤势 → ② 恢复该部位韧性。
+- `快速治疗受损部位` —— 按分数选一个未损毁部位执行 ①②。
 
 快捷部位评分为缺失韧性百分比×部位优先级，排除损毁部位。
 每轮先按配置顺序移除所选部位 debuff，耐久不足时停止；移除 debuff 独立扣耐久，不占 `maxheal/healspeed`。
-随后韧性和血量共同使用 `healspeed` 每轮额度、`maxheal` 单次额度，恢复每点消耗 `healrate` 耐久。
-血量治疗必须主动选择，并在韧性治疗后满足全身韧性百分比严格大于 `hpleast`；`-1` 禁止治疗血量。
-韧性优先恢复所选部位，满后才恢复血量。小数耐久精确保留。
-`maxheal` 是「韧性与血量总量」：`BodyTreatment.Result.treated` 已经包含血量部分，
-累加额度和判断上限时不要再叠加 `hpHealed`。
+随后韧性使用 `healspeed` 每轮额度、`maxheal` 单次额度，恢复每点消耗 `healrate` 耐久。小数耐久精确保留。
+`maxheal` 是单次治疗的韧性总量上限，`BodyTreatment.Result.treated` 即本轮占用额度。
+
+## 自然生命恢复
+
+生命不由医疗包恢复，而是每秒自然回复：
+
+```
+每秒回复 = (natural_health_regen 实际值 + health_regen) × health_regen_multiplier
+```
+
+普通或严重脱水期间暂停自然生命恢复。
+
+`natural_health_regen` 基础值 1.0，实际值随肢体损毁实时衰减：
+
+- 头部或身体损毁：始终为 0，自然恢复完全停止。
+- 其余部位每损毁一个乘 0.6：1 个 = 60%，2 个 = 36%，3 个 = 21.6%，胃部同样计入。
+
+每次自然回复消耗 0.02 饱食/饥饿（优先扣饱和）；倒地状态与安全世界/基地区域不执行该回复。
 
 ## 水分、休克和外部显示
 
-水分默认 100，每 5 秒判断：未移动不扣，走路扣 0.5，疾跑扣 1。胃部损毁额外每 5 秒扣 2.5 饱食度、1 水分。
-水分为零时每 2 秒对血量造成 2 点真实伤害；持续超过 180 秒后改为每 5 秒 4 点。
+水分默认上限 100，每秒消耗 0.1。基地、安全世界、创造和观察者模式下保持 100% 水分。胃部损毁每 5 秒额外扣 2.5 饱食度。
+水分为零时普通脱水每 2 秒对胃部扣 2 点韧性，不扣生命值，也没有额外的每 5 秒伤害。持续超过 180 秒后进入严重脱水，每 5 秒直接扣 2 点生命值，并对胃部扣 4 点韧性。
 严重脱水且头/身体损毁时直接死亡。水分回正立即重置脱水计时。
+此外，每连续脱水 5 秒，各部位额外受到 1.5 点韧性伤害，溢出直接丢弃。严重脱水时，每个部位的额外伤害为 2 点，按正常规则计算溢出和生命伤害。
 饮品可使用 consumable 的 `effect: water`，支持 `add/set/percent`，数值由物品配置指定。
 
 倒地默认 60 秒，可缓慢移动、可受击，每次受击默认扣 10 秒；结束后进入 120 秒休克。
@@ -150,6 +178,8 @@ akacandy_medkit:
 | `%chotentech_toughness%` | 当前总韧性÷最大总韧性×100，getter 计算 |
 | `%chotentech_toughness_HEAD%` | 对应部位当前韧性，部位 ID 不区分大小写 |
 | `%chotentech_toughness_HEAD_max%` | 对应部位最大韧性 |
+| `%chotentech_toughness_regen%` | `toughness_regen` 属性实际值（每秒总量） |
+| `%chotentech_toughness_HEAD_regen%` | 对应部位 `toughness_<部位>_regen` 属性实际值 |
 | `%chotentech_water%` | 当前水分 |
 | `%chotentech_water_max%` | 最大水分 |
 | `%chotentech_water_percent%` | 水分百分比 |
@@ -165,9 +195,10 @@ LithiumCarbon 搜刮耗时通过 `ItemSearchStartEvent.searchTime` 直接调整�
 ## 验证
 
 ```powershell
-./gradlew.bat test -x taboolibMainTask --offline --console=plain '-Dorg.gradle.jvmargs=-Xmx2g -XX:+UseParallelGC -XX:-UseJVMCICompiler'
+./gradlew.bat test -x taboolibMainTask --offline --console=plain --no-daemon '-Dorg.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC'
 ```
 
-禁用 JVMCI 只用于避开本机 GraalVM 25.0.2 的本地编译器崩溃；未修改项目 JVM 配置。
-单元测试覆盖韧性抵扣、首次打穿与递归扩散、损毁拒绝治疗、属性百分比、效果限制、双臂叠加、头身体惩罚恢复、医疗额度和 `hpleast`。
+若使用 GraalVM 25.0.2，可加 `-XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler`（解锁实验选项必须在前）
+以避开本地编译器崩溃；Temurin 等不含 JVMCI 的 JDK 直接去掉该参数即可。全量测试当前为 241 个用例全部通过。
+单元测试覆盖韧性抵扣、首次打穿与递归扩散、损毁拒绝治疗、属性百分比、效果限制、双臂叠加、头身体惩罚恢复、医疗额度与自然生命恢复的肢体衰减。
 客户端假光源、滤镜对接、Dialog 与在线救援仍需进服验证。

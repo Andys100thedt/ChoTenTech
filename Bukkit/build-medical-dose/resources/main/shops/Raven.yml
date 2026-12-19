@@ -1,0 +1,81 @@
+Raven:
+  name: "<#DFBD7C>渡鸦"
+  items:
+    # Lv.1 - 基础物资
+    bandage:
+      id: sertraline:bandage
+      buy: point:24
+      sell: point:10
+    bread:
+      id: sertraline:bread
+      buy: point:6
+      sell: point:2
+    wood:
+      id: sertraline:wood
+      buy: point:3
+      sell: point:1
+    painkiller_pills:
+      id: sertraline:painkiller_pills
+      buy: point:16
+      sell: point:6
+    almond_water_gray:
+      id: sertraline:almond_water_gray
+      buy: point:30
+      sell: point:12
+    almond_water_red:
+      id: sertraline:almond_water_red
+      buy: point:30
+      sell: point:12
+    almond_water_green:
+      id: sertraline:almond_water_green
+      buy: point:30
+      sell: point:12
+    # Lv.1 - 矿物收购
+    coal:
+      id: sertraline:coal
+      sell: point:4
+    iron_ingot:
+      id: sertraline:iron_ingot
+      sell: point:2
+    copper_ingot:
+      id: sertraline:copper_ingot
+      sell: point:5
+    stone:
+      id: sertraline:stone
+      sell: point:1
+    # Lv.2 - 军需
+    mre:
+      id: sertraline:mre
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:32
+    sterile_bandage:
+      id: sertraline:sterile_bandage
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:26
+    royal_rations:
+      id: sertraline:royal_rations
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: point:200
+    # Lv.3 - 解锁商品
+    object_100:
+      id: sertraline:object_100
+      requirements:
+        - mode: quest
+          value: SecretGoods
+          display: "需要完成任务「秘密货物」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: point:300

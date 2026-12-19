@@ -1,0 +1,16 @@
+# 聊天系统设置
+# 私聊格式（MiniMessage）：<message> 为消息内容（安全解析，不经过占位符），<sender>/<target> 为双方显示名
+# 格式层支持 PAPI 占位符；玩家消息内容绝不会被解析
+whisper:
+  send: "<#A9B4C3>[私聊 → <#F2F5FA><target></#F2F5FA>]</#A9B4C3> <message>"
+  receive: "<#A9B4C3>[私聊 ← <#F2F5FA><sender></#F2F5FA>]</#A9B4C3> <message>"
+  # 私聊冷却（秒）；-1 无冷却。持有 chotentech.chat.cooldown.whisper.bypass 权限可绕过
+  cooldown: 1.0
+# @ 提及设置
+mention:
+  # 被提及玩家收到的提醒消息（MiniMessage）；{sender} 为发起提及的玩家名
+  notify-message: "<#EFDF8F>{sender} <#A9B4C3>在聊天中提到了你！"
+  # 被提及提醒音效（留空禁用）；格式 namespace:key，如 minecraft:entity.experience_orb_pickup
+  notify-sound: "minecraft:entity.experience_orb_pickup"
+  # 提醒音效音调
+  notify-sound-pitch: 1.5

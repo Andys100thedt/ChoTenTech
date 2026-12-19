@@ -1,0 +1,74 @@
+HeDe:
+  name: "<#DFBD7C>赫德"
+  items:
+    # Lv.1 - 培训物资
+    bandage:
+      id: sertraline:bandage
+      buy: point:24
+      sell: point:10
+    bread:
+      id: sertraline:bread
+      buy: point:6
+      sell: point:2
+    painkiller_pills:
+      id: sertraline:painkiller_pills
+      buy: point:16
+      sell: point:6
+    sterile_bandage:
+      id: sertraline:sterile_bandage
+      buy: point:26
+      sell: point:10
+    # Lv.1 - 旧物收购
+    rag:
+      id: sertraline:rag
+      sell: point:2
+    # Lv.2 - 训练物资
+    iron_ingot:
+      id: sertraline:iron_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:6
+    iron_sword:
+      id: sertraline:iron_sword
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:800
+    mre:
+      id: sertraline:mre
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:32
+    antibiotic:
+      id: sertraline:antibiotic
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:30
+    book:
+      id: sertraline:book
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:14
+    # Lv.3 - 解锁商品
+    onefirst_medkit:
+      id: sertraline:onefirst_medkit
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+        - mode: quest
+          value: AuxTraining
+          display: 需要完成任务「辅助训练」
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: point:150

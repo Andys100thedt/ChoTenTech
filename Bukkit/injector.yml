@@ -28,7 +28,7 @@ adrenaline_injector:
       graylore: |
         肾上腺素飙升！感觉能单挑整个后室！
 
-        <!i><gray>止痛60s、生命恢复+1 20s
+        <!i><gray>止痛60s。20s内每秒生命+1、总韧性+0.5
         <!i><gray>耐力回复+1 60s、攻击伤害+10 60s
         <!i><gray>负重限制+10% 120s、60s后饥饿-0.5/s 60s
 etg_injector:
@@ -47,7 +47,7 @@ etg_injector:
       graylore: |
         虚空血泵！
 
-        <!i><gray>生命恢复+2 60s、饥饿回复+0.5 60s
+        <!i><gray>60s内每秒生命+2、总韧性+1，耐力回复倍率+0.5
         <!i><gray>70s后饥饿-3/s 30s
 fast_stamina_injector:
   xbuilder:
@@ -87,7 +87,7 @@ fast_strength_injector:
         <!i><gray>负重限制+20% 120s、60s后饥饿-1/s 60s
 flower_of_fire_injector:
   xbuilder:
-    name: "<!i><#FF6600>"火焰花"针剂"
+    name: '<!i><#FF6600>"火焰花"针剂'
     material: BLAZE_ROD
     item-model: "kangelitem:flower_of_fire_injector"
   sertraline:
@@ -118,11 +118,11 @@ golden_apple_injector:
       graylore: |
         可惜喝起来还是那个味。
 
-        <!i><gray>伤害吸收X 300s、生命恢复+1 300s
+        <!i><gray>伤害吸收X 300s。300s内每秒生命+1、总韧性+0.4
         <!i><gray>100s后饥饿-0.5/s 200s
 inocentia_injector:
   xbuilder:
-    name: "<!i><#EEEEEE>"无邪"针剂"
+    name: '<!i><#EEEEEE>"无邪"针剂'
     material: BLAZE_ROD
     item-model: "kangelitem:inocentia_injector"
   sertraline:
@@ -136,7 +136,7 @@ inocentia_injector:
       graylore: |
         这玩意儿可一点都不天真无邪。
 
-        <!i><gray>半血以下回复至50%、生命恢复+1 60s
+        <!i><gray>半血以下回复至50%。60s内每秒生命+1、总韧性+1.5
         <!i><gray>攻击伤害+30 60s、速度+10% 60s
         <!i><gray>180s后饥饿-3/s 120s
 rainbow_injector:
@@ -192,14 +192,12 @@ zako_healer_injector:
     lore-format: default
     vals:
       lore: |
-        紧急止血愈合针剂，快速促进外伤与内伤恢复，
-        设有阈值触发机制防止伤情恶化。
+        紧急医疗针剂，持续促进生命和部位韧性恢复。
       graylore: |
         当然，这名字听起来就不太靠谱。
         zako！zako！
 
-        <!i><gray>外伤回复+2 50s、内伤回复+2 50s
-        <!i><gray>半伤以下回复至50%、饥饿-1/s 40s
+        <!i><gray>40s内每秒生命+1、总韧性+0.8、饥饿-1/s
 mule_injector:
   xbuilder:
     name: "<!i><#AA8844>MULE 针剂"

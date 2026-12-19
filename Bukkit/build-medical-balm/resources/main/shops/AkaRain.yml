@@ -1,0 +1,93 @@
+AkaRain:
+  name: "<#DFBD7C>阿卡雨"
+  items:
+    # Lv.1 - 基础食品
+    bread:
+      id: sertraline:bread
+      buy: point:6
+      sell: point:2
+    cracker:
+      id: sertraline:cracker
+      buy: point:5
+      sell: point:2
+    chocolate:
+      id: sertraline:chocolate
+      buy: point:13
+      sell: point:5
+    muffin:
+      id: sertraline:muffin
+      buy: point:13
+      sell: point:5
+    # Lv.1 - 旧物收购
+    paper:
+      id: sertraline:paper
+      sell: point:2
+    tape:
+      id: sertraline:tape
+      sell: point:2
+    screw:
+      id: sertraline:screw
+      sell: point:1
+    nail:
+      id: sertraline:nail
+      sell: point:1
+    rag:
+      id: sertraline:rag
+      sell: point:2
+    dust:
+      id: sertraline:dust
+      sell: point:0
+    flint:
+      id: sertraline:flint
+      sell: point:4
+    # Lv.2 - 饮料
+    cola:
+      id: sertraline:cola
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:14
+    apple_can:
+      id: sertraline:apple_can
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:15
+    almond_water_blue:
+      id: sertraline:almond_water_blue
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:30
+    almond_water_green:
+      id: sertraline:almond_water_green
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:30
+    # Lv.2 - 医疗
+    bandage:
+      id: sertraline:bandage
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:24
+    sterile_bandage:
+      id: sertraline:sterile_bandage
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:26
+    painkiller_pills:
+      id: sertraline:painkiller_pills
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:16

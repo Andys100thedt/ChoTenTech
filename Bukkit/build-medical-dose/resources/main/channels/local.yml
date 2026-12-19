@@ -1,0 +1,13 @@
+# 本地聊天频道（按距离可见）
+key: local
+display-name: "<#A9B4C3>[<#8FD4A6>本地</#8FD4A6>]</#A9B4C3>"
+formats:
+  default: "<#A9B4C3>[<#8FD4A6>本地</#8FD4A6>]</#A9B4C3> <username><#A9B4C3>: </#A9B4C3><message>"
+  console: "[本地] <username>: <message>"
+quick-prefix: ".l"
+# 半径 100 格内可见
+radius: 100
+cooldown: 1
+cooldown-overrides: {}
+party: false
+permission: ""

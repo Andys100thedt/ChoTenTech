@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="io.github.zzzyyylllty.chotentech.data.ConsumableValsTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-15T01:03:20.798Z" hostname="CHINAMI-3U5AIFG" time="0.058">
+  <properties/>
+  <testcase name="numbers and numeric strings retain positive and negative deltas()" classname="io.github.zzzyyylllty.chotentech.data.ConsumableValsTest" time="0.039"/>
+  <testcase name="malformed and nonfinite numbers never reach player state()" classname="io.github.zzzyyylllty.chotentech.data.ConsumableValsTest" time="0.002"/>
+  <testcase name="zero and water only items suppress vanilla food fallback()" classname="io.github.zzzyyylllty.chotentech.data.ConsumableValsTest" time="0.001"/>
+  <testcase name="nested potion effects preserve ticks levels and defaults()" classname="io.github.zzzyyylllty.chotentech.data.ConsumableValsTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,7 +1,12 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
+import io.github.zzzyyylllty.chotentech.listener.syncSprintFood
+import io.papermc.paper.datacomponent.DataComponentTypes
+import io.papermc.paper.datacomponent.item.SwingAnimation
+import io.github.zzzyyylllty.chotentech.data.HandStamina
 import io.github.zzzyyylllty.chotentech.data.getData
 import org.bukkit.Bukkit
+import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import taboolib.common.platform.function.submit
@@ -19,15 +24,12 @@ import taboolib.common.platform.service.PlatformExecutor
  * - [recoilPitch] / [recoilYaw]：**当前尚未回中的后坐偏移**（度，正 pitch = 视角上抬）
  * - [recoilVelP] / [recoilVelY]：后坐速度（度/tick）
  * - [jammedUntil]：卡壳结束时间戳（毫秒，0=没卡）
- * - [forcedStopUntil]：强制停火截止时间戳（毫秒，例如严重过热）；**绑定当前手持的枪械实例**，
- *   离手时由 [GunHeatTracker.stash] 暂存，拿回同一实例时恢复
- * - [heatLocked]：**P3** 热量触顶后的锁定闩：`heat >= capacity` 置位，
- *   冷却到 `capacity * unlock-ratio` 以下才复位（不是单纯比较，否则降到 99% 就能继续打）；绑定方式同上
  * - [meleeLastTick]：**P3** 损坏近战上一次命中的世界 tick（冷却闸门；0=从未命中）
  */
 data class PlayerGunState(
     var drawing: Boolean = false,
     var drawTicks: Int = 0,
+    var drawTotalTicks: Int = 0,
     /** 本次持枪是否已经走过一次出枪读条（防止 tick 与切栏事件各扣一次体力）。 */
     var drawApplied: Boolean = false,
     var ads: Boolean = false,
@@ -43,6 +45,7 @@ data class PlayerGunState(
      * 用世界 tick 做冷却的闸门就永远解不开 —— 表现正是「只能打一发，切枪才能再打一发」。
      */
     var lastShotMs: Long = 0L,
+    var shotModelTicks: Int = 0,
     var shotIndex: Int = 0,
     var lastShotAt: Long = 0L,
     var recoilPitch: Double = 0.0,
@@ -50,18 +53,15 @@ data class PlayerGunState(
     var recoilVelP: Double = 0.0,
     var recoilVelY: Double = 0.0,
     var jammedUntil: Long = 0L,
-    var forcedStopUntil: Long = 0L,
-    var heatLocked: Boolean = false,
     var meleeLastTick: Long = 0L,
     /** 枪托近战上次命中的**墙钟时间**（毫秒）；理由同 [lastShotMs]。 */
     var meleeLastMs: Long = 0L,
     /** 点射剩余尝试发数；每发仍走完整射击闸门。 */
     var burstRemaining: Int = 0,
-    /** 自动射击只由持续的左键信号续期，信号消失后短暂停止。 */
-    var triggerUntilMs: Long = 0L,
+    /** 当前枪械的全自动开关，由左键单击切换。 */
     var autoFiring: Boolean = false,
     /**
-     * 上一次开火被拒的原因（`draw / busy / forced-stop / jam / heat-lock / heat-tier / rate / stamina /
+     * 上一次开火被拒的原因（`draw / busy / jam / rate / stamina /
      * ammo / caliber / write`，成功时清空为 `fired`）。
      *
      * 「只能打一发」「按了没反应」这类问题，靠它一眼定位是哪道闸门 ——
@@ -97,7 +97,7 @@ class HeldFrame(
     var gunState: GunState,
     val busy: Boolean,
     /** 建帧时会话记录的已应用模型（见 [GunModel.tick]）。 */
-    val modelAtStart: GunModel.State? = null,
+    val modelAtStart: GunModel.Appearance? = null,
 ) {
     var dirty: Boolean = false
         private set
@@ -134,7 +134,7 @@ class HeldFrame(
  * 全都挂在 [submit] 的 `period = 1, async = false` 任务里，所有 Bukkit API 调用都在主线程。
  *
  * 具体逻辑拆在：
- * - [GunHeatTracker]：热量镜像 / 冷却 / 档位 / 过热惩罚；
+ * - [GunHeatTracker]：热量镜像 / 冷却 / 档位；
  * - [GunRecoil]：后坐回中与视角施加；
  * - [PlayerGunSession]：每玩家的全部运行时数据（一次 remove 清干净）。
  */
@@ -170,7 +170,6 @@ object GunStateManager {
         } catch (_: Exception) {
         }
         PlayerGunSessions.clear()
-        GunHeatTracker.clearAll()
         GunNameplate.clear()
         GunModel.clear()
         ThermalManager.clearAll()
@@ -202,7 +201,7 @@ object GunStateManager {
      * 顺序很重要：**先**还原（退出瞄准 / 视野 / 移速 / 把模型写回 general）**再**删会话 ——
      * 还原逻辑要读会话里的 ADS / 缩放 / 已应用模型，删掉之后再还原就全是空操作。
      */
-    fun clear(player: Player) {
+    fun clear(player: Player, stowDisplay: Boolean = false, switchingHotbar: Boolean = false) {
         // 读条动作（换弹 / 压弹 / 卸弹匣……）不能跨状态清理继续结算：
         // 切枪 / 死亡 / 退出 / 换世界都必须把它掐掉，否则会往已经换掉的物品上写 NBT。
         GunAction.cancel(player)
@@ -212,27 +211,28 @@ object GunStateManager {
         ThermalManager.clear(player)
         // 状态清空后主手就不算「持枪」了，网络线程的过滤表要同步（否则切栏后下一 tick 前还能收包）
         GunPacketInput.setArmed(player.uniqueId, false)
-        releasePlayer(player)
+        val state = existing(player)
+        val wasBlockingSprint = state != null && (state.drawTicks > 0 || state.ads)
+        releasePlayer(player, stowDisplay, switchingHotbar)
         PlayerGunSessions.remove(player)
+        if (wasBlockingSprint) syncSprintFood(player)
     }
 
-    /** 下线：清状态，并丢掉按实例暂存的过热惩罚。 */
+    /** 下线：清状态。 */
     fun forget(player: Player) {
         clear(player)
-        GunHeatTracker.forget(player)
+        GunHud.forgetInspection(player)
     }
 
     /** 还原玩家身上的全部副作用（不删会话）。 */
-    private fun releasePlayer(player: Player) {
+    private fun releasePlayer(player: Player, stowDisplay: Boolean = false, switchingHotbar: Boolean = false) {
         val session = PlayerGunSessions.peek(player)
-        // 过热惩罚跟着枪械实例走：离手前先暂存，切栏 / 死亡后拿回同一把枪惩罚依旧
-        if (session != null) GunHeatTracker.stash(player, session)
         // 读条期间只在内存里冷却的热量，补写回那把枪（读条已在 clear 开头被掐掉）
         if (session != null && player.isOnline) GunHeatTracker.persistPending(player, session)
         try {
             if (player.isOnline) {
                 session?.state?.let { GunRecoil.restoreView(player, it) }
-                GunAim.reset(player)
+                GunAim.reset(player, stowDisplay, switchingHotbar)
             }
         } catch (_: Exception) {
         }
@@ -243,9 +243,9 @@ object GunStateManager {
         // 在线玩家逐个走 clear：读条 / 对话框 / 视角 / 模型都要还原
         for (player in Bukkit.getOnlinePlayers()) {
             clear(player)
+            GunDisplayView.restoreHotbar(player)
         }
         PlayerGunSessions.clear()
-        GunHeatTracker.clearAll()
         GunDialogSessions.clear()
         GunNameplate.clear()
         GunModel.clear()
@@ -322,14 +322,39 @@ object GunStateManager {
         // 保留背包时会在「死着」的时候把出枪读条走完（还扣体力），复活后就能直接开火。
         // 复活后的第一 tick 重新按「首次持枪」走出枪。
         if (player.isDead) return
-        val held = player.inventory.itemInMainHand
+        GunDisplayView.prepareHotbar(player)
+        GunDisplayView.tickStow(player)
+        var held = player.inventory.itemInMainHand
         val gun = GunRegistry.gunOf(held)
+        var updatedHeld = false
+        if (gun?.id == GunModel.AR556_ID && held.type == Material.CROSSBOW) {
+            // 原版客户端会预测弩的使用姿势。换基材时保留已有物品组件及枪械实例数据。
+            val converted = held.withType(Material.IRON_HOE)
+            converted.resetData(DataComponentTypes.CHARGED_PROJECTILES)
+            if (GunRegistry.gunOf(converted)?.id == gun.id && GunInstance.read(converted) == GunInstance.read(held)) {
+                held = converted
+                updatedHeld = true
+            }
+        }
         // 本 tick 唯一一次枪械 NBT 解析
         val gunState = if (gun != null) GunInstance.readEnsured(held, gun) else null
+        if (gun?.id == GunModel.AR556_ID && gunState != null) {
+            val hasNoSwing = held.getData(DataComponentTypes.SWING_ANIMATION)?.type() == SwingAnimation.Animation.NONE
+            if (gunState.durability > 0.0 && !hasNoSwing) {
+                held.setData(DataComponentTypes.SWING_ANIMATION,
+                    SwingAnimation.swingAnimation().type(SwingAnimation.Animation.NONE).duration(6).build())
+                updatedHeld = true
+            } else if (gunState.durability <= 0.0 && hasNoSwing) {
+                held.resetData(DataComponentTypes.SWING_ANIMATION)
+                updatedHeld = true
+            }
+        }
+        if (updatedHeld) player.inventory.setItemInMainHand(held)
 
         var session: PlayerGunSession?
         var frame: HeldFrame? = null
         if (gun == null || gunState == null) {
+            GunHud.clearHeat(player)
             session = PlayerGunSessions.peek(player)
             if (session != null) {
                 session.held = null
@@ -346,8 +371,8 @@ object GunStateManager {
             if (previous != identity) {
                 if (previous != null) {
                     // 同一槽位里换了另一把枪（背包里拖换 / 插件塞物品）：走与切栏完全一致的流程，
-                    // 清旧状态（含 ADS 退出、旧枪模型复位、惩罚暂存）+ 重新出枪（扣体力、出枪读条）。
-                    // 以前这里只清热量镜像与惩罚，新枪可以跳过出枪时间立即开火。
+                    // 清旧状态（含 ADS 退出、旧枪模型复位）+ 重新出枪（扣体力、出枪读条）。
+                    // 以前这里只清热量镜像，新枪可以跳过出枪时间立即开火。
                     clear(player)
                     session = PlayerGunSessions.of(player)
                     session.identity = identity
@@ -355,19 +380,18 @@ object GunStateManager {
                 } else {
                     session.identity = identity
                 }
-                // 过热惩罚的唯一判定入口：换实例时恢复「新实例」自己的惩罚（没有就清零）。
-                GunHeatTracker.restore(player, state(player), identity)
             }
             session.held = HeldGunSnapshot(held, gun, gunState)
             frame = HeldFrame(player, held, gun, gunState, GunAction.isBusy(player), session.appliedModel)
         }
 
+        player.getData()?.let { HandStamina.tickRegen(player, it) }
         val everySecond = tickCounter % 20L == 0L
         if (everySecond) {
             // ADS 与护甲移速共用 GunAim 的唯一写入口；每秒刷新以跟随穿脱和耐久变化。
             GunAim.refreshWalkSpeed(player)
             // 基地 / 安全世界 / 创造观察者里手部体力恒满：每秒兜一次底，
-            // 不依赖 1 秒一次的体力 tick（它也跳过创造/观察者），进基地立刻显示满值。
+            // 同时清除进入无限体力区前的恢复计时。
             io.github.zzzyyylllty.chotentech.data.HandStamina.refillIfUnlimited(player)
         }
 
@@ -386,7 +410,10 @@ object GunStateManager {
         // 2) 出枪 / 瞄准计时
         if (state.drawTicks > 0) {
             state.drawTicks--
-            if (state.drawTicks <= 0) state.drawing = false
+            if (state.drawTicks <= 0) {
+                state.drawing = false
+                syncSprintFood(player)
+            }
         } else if (!state.drawing && !state.drawApplied && frame != null) {
             // 首次持枪（上线 / 登录 / 物品被插件直接塞到手上）也要走一遍出枪读条，
             // 否则「出枪时间」只在切栏时生效，登录后可以立刻开火。
@@ -417,9 +444,10 @@ object GunStateManager {
 
         if (frame != null) {
             // 4) 热量冷却（只在跨整数 / 跨档位时落盘）
-            GunHeatTracker.tick(player, activeSession, state, frame)
+            GunHeatTracker.tick(player, activeSession, frame)
+            GunHud.updateTemperature(player, frame.gun, frame.gunState)
             tickHoldStamina(player, state)
-            // 5) 多状态模型（瞄准 / 开火 / 卡壳 / 前方被挡收枪）：内部只在状态变化时改物品
+            // 5) 多状态模型：只在状态或动画姿势变化时改物品。
             GunModel.tick(player, activeSession, frame)
             // 6) 耐久写进物品名称：按 HUD 间隔兜底刷新（内部做变更检测，没变就不改物品）
             if (updateHud && !frame.busy) GunNameplate.renderInto(player, frame)
@@ -433,38 +461,11 @@ object GunStateManager {
 
         // 先完成枪械实例与热量校验，再推进持续射击，避免同槽换枪后多打一 tick。
         // tickFire 属于 GunShoot，内部仍会自己读一次 fireMode（见回报中的建议）。
-        val shotMsBefore = state.lastShotMs
         if (frame != null) GunShoot.tickFire(player, held, frame.gun) else GunShoot.resetTrigger(player)
 
-        // 过热惩罚对账：惩罚存在物品 NBT 上，而开火提交写回的是本 tick 开头读到的旧副本，
-        // 可能把刚写进去的 penalty 盖掉。这里在 tick 末尾读一次（只在惩罚生效期间读 NBT），
-        // 不一致就补写并直接写回主手。
-        if (frame != null) {
-            val live = state.heatLocked || state.forcedStopUntil > System.currentTimeMillis()
-            if (live || activeSession.penaltyWasLive) {
-                val stored = GunHeatTracker.readPenalty(frame.item)
-                val target = state.forcedStopUntil to state.heatLocked
-                if (stored != target) {
-                    GunHeatTracker.writePenalty(frame.item, state)
-                    try {
-                        player.inventory.setItemInMainHand(frame.item)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-            activeSession.penaltyWasLive = live
-        }
-
-        // 网络线程用的「主手是枪」快照：没有它，每个挥臂包都要在 netty 线程查一次玩家
-        GunPacketInput.setArmed(player.uniqueId, frame != null)
-
-        // 7) HUD：放在开火之后（与旧版一致），本 tick 开过火就重读 NBT，否则用本 tick 的快照
-        if (updateHud) {
-            if (frame != null && state.lastShotMs == shotMsBefore) {
-                GunHud.update(player, frame.item, frame.gun, frame.gunState)
-            } else {
-                GunHud.update(player)
-            }
+        // 复用主手快照；刚拿枪时清空此前留在客户端的 ActionBar。
+        if (GunPacketInput.setArmed(player.uniqueId, frame != null) && frame != null) {
+            player.sendActionBar(net.kyori.adventure.text.Component.empty())
         }
     }
 
@@ -513,7 +514,7 @@ object GunStateManager {
             return
         }
         // 统一走 HandStamina.spend：瞄准期间每 tick 都在消耗，所以「最后一次消耗」会一直往后推，
-        // 松手后自然要等满 stamina.regen-delay-seconds（默认 5 秒）才开始回体力。
+        // 松手后自然要等满 stamina.regen-delay-seconds（默认 1 秒）才开始回体力。
         io.github.zzzyyylllty.chotentech.data.HandStamina.spend(player, data, perTick)
     }
 

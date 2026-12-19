@@ -24,6 +24,10 @@ import java.util.UUID
  *   fat > 50 → -(fat-50)*0.2% movement_speed       (PERCENT)
  */
 object NutritionManager {
+    internal const val DEFICIENCY_THRESHOLD = 10.0
+
+    internal fun isMalnourished(data: PlayerData): Boolean =
+        minOf(data.grain, data.vitamin, data.protein) < DEFICIENCY_THRESHOLD
 
     // 固定 UUID 命名空间，用于清除旧修饰符
     private val UUID_GRAIN_ABOVE = UUID.nameUUIDFromBytes("nutrition:grain:above50".toByteArray())
@@ -67,7 +71,7 @@ object NutritionManager {
                 type = ModifierType.PERCENT,
                 source = ModifierSource.OTHER
             )
-        } else if (data.grain < 10) {
+        } else if (data.grain < DEFICIENCY_THRESHOLD) {
             mods += AttributeModifier(
                 uuid = UUID_GRAIN_BELOW,
                 attributeId = "attack_damage",
@@ -87,7 +91,7 @@ object NutritionManager {
                 type = ModifierType.ADD,
                 source = ModifierSource.OTHER
             )
-        } else if (data.vitamin < 10) {
+        } else if (data.vitamin < DEFICIENCY_THRESHOLD) {
             mods += AttributeModifier(
                 uuid = UUID_VITAMIN_BELOW,
                 attributeId = "stamina_regen_multiplier",
@@ -107,7 +111,7 @@ object NutritionManager {
                 type = ModifierType.ADD,
                 source = ModifierSource.OTHER
             )
-        } else if (data.protein < 10) {
+        } else if (data.protein < DEFICIENCY_THRESHOLD) {
             mods += AttributeModifier(
                 uuid = UUID_PROTEIN_BELOW,
                 attributeId = "health_regen_multiplier",

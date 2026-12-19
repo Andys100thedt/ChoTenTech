@@ -1,0 +1,119 @@
+Zero:
+  name: "<#DFBD7C>零"
+  items:
+    # Lv.1 - 收藏品
+    examination_paper:
+      id: sertraline:examination_paper
+      buy: money:480
+      sell: money:192
+    # Lv.1 - 旧物收购
+    rag:
+      id: sertraline:rag
+      sell: money:16
+    dust:
+      id: sertraline:dust
+      sell: money:2
+    broken_disk:
+      id: sertraline:broken_disk
+      sell: money:16
+    screw:
+      id: sertraline:screw
+      sell: money:12
+    nail:
+      id: sertraline:nail
+      sell: money:12
+    # Lv.2 - 酒水
+    vodka:
+      id: sertraline:vodka
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    beer:
+      id: sertraline:beer
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:140
+    rio:
+      id: sertraline:rio
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:140
+    moonshine:
+      id: sertraline:moonshine
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 3
+        player-reset: 24h
+      buy: money:600
+    suntory_whisky:
+      id: sertraline:suntory_whisky
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:320
+    welcome_wine:
+      id: sertraline:welcome_wine
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    tno_noodles:
+      id: sertraline:tno_noodles
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    # Lv.3 - 收藏品
+    stamp_collection:
+      id: sertraline:stamp_collection
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:750
+    birthday_card:
+      id: sertraline:birthday_card
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:750
+    rainbow_board:
+      id: sertraline:rainbow_board
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:800
+    # Lv.3 - 解锁商品
+    advanced_wifi_sender:
+      id: sertraline:advanced_wifi_sender
+      requirements:
+        - mode: quest
+          value: ScrapMetal
+          display: "需要完成任务「废金属」"
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:480

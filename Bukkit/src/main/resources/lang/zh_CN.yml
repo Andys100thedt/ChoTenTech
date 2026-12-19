@@ -88,7 +88,8 @@ Attribute_scale_Name: 缩放
 Attribute_step_height_Name: 台阶高度
 Attribute_spawn_reinforcements_Name: 僵尸增援概率
 Attribute_max_sanity_Name: 精神上限
-Attribute_sanity_regeneration_Name: 精神回复
+Attribute_sanity_regen_Name: 精神回复
+Attribute_sanity_regen_multiplier_Name: 精神回复倍率
 Attribute_max_darkness_Name: 阴暗上限
 Attribute_max_custom_hunger_Name: 饱食度上限
 Attribute_max_custom_saturation_Name: 饱和度上限
@@ -138,8 +139,21 @@ Attribute_erosion_damage_Name: 侵蚀伤害
 Attribute_decay_defense_Name: 衰退防御
 Attribute_decay_extra_damage_Name: 衰退伤害加成
 Attribute_decay_damage_Name: 衰退伤害
+Attribute_stamina_regen_Name: 体力回复
 Attribute_stamina_regen_multiplier_Name: 体力回复倍率
+Attribute_hand_stamina_regen_Name: 手部体力回复
+Attribute_hand_stamina_regen_multiplier_Name: 手部体力回复倍率
 Attribute_health_regen_multiplier_Name: 生命回复倍率
+Attribute_natural_health_regen_Name: 自然生命恢复
+Attribute_toughness_regen_Name: 韧性恢复
+Attribute_toughness_regen_multiplier_Name: 韧性恢复倍率
+Attribute_toughness_head_regen_Name: 头部韧性恢复
+Attribute_toughness_body_regen_Name: 身体韧性恢复
+Attribute_toughness_stomach_regen_Name: 胃部韧性恢复
+Attribute_toughness_larm_regen_Name: 左臂韧性恢复
+Attribute_toughness_rarm_regen_Name: 右臂韧性恢复
+Attribute_toughness_lleg_regen_Name: 左腿韧性恢复
+Attribute_toughness_rleg_regen_Name: 右腿韧性恢复
 Attribute_deny_move_Name: 禁止移动
 Attribute_spear_charge_level_Name: 长矛穿刺强度
 Attribute_spear_charge_speed_Name: 长矛冲锋速度
@@ -172,7 +186,7 @@ Attribute_scale_Description: 实体缩放
 Attribute_step_height_Description: 台阶高度
 Attribute_spawn_reinforcements_Description: 僵尸增援概率
 Attribute_max_sanity_Description: 最大精神值
-Attribute_sanity_regeneration_Description: 每秒精神回复量
+Attribute_sanity_regen_Description: 每秒基础精神回复量
 Attribute_max_darkness_Description: 最大阴暗值
 Attribute_max_custom_hunger_Description: 最大饱食度
 Attribute_max_custom_saturation_Description: 最大饱和度
@@ -222,8 +236,17 @@ Attribute_erosion_damage_Description: 侵蚀伤害
 Attribute_decay_defense_Description: 衰退防御
 Attribute_decay_extra_damage_Description: 衰退伤害加成
 Attribute_decay_damage_Description: 衰退伤害
-Attribute_stamina_regen_multiplier_Description: 体力回复倍率
+Attribute_stamina_regen_Description: 站立时每秒基础体力回复量，走路时减半
 Attribute_health_regen_multiplier_Description: 生命回复倍率
+Attribute_natural_health_regen_Description: 每秒自然恢复的生命值；头部或身体损毁时为 0，其余每损毁一个部位降低 40%
+Attribute_toughness_regen_Description: 每秒恢复的韧性总量，平分给所有未损毁的部位；损毁部位不参与平分
+Attribute_toughness_head_regen_Description: 头部未损毁时每秒额外恢复的韧性；头部损毁后不再恢复
+Attribute_toughness_body_regen_Description: 身体未损毁时每秒额外恢复的韧性；身体损毁后不再恢复
+Attribute_toughness_stomach_regen_Description: 胃部未损毁时每秒额外恢复的韧性；胃部损毁后不再恢复
+Attribute_toughness_larm_regen_Description: 左臂未损毁时每秒额外恢复的韧性；左臂损毁后不再恢复
+Attribute_toughness_rarm_regen_Description: 右臂未损毁时每秒额外恢复的韧性；右臂损毁后不再恢复
+Attribute_toughness_lleg_regen_Description: 左腿未损毁时每秒额外恢复的韧性；左腿损毁后不再恢复
+Attribute_toughness_rleg_regen_Description: 右腿未损毁时每秒额外恢复的韧性；右腿损毁后不再恢复
 Attribute_deny_move_Description: 值为 1 及以上时禁止玩家移动
 Attribute_spear_charge_level_Description: 长矛冲锋攻击命中时应用的独立伤害乘区（1.0 = 100%，默认 1.0）
 Attribute_spear_charge_speed_Description: 手持长矛进行冲锋时增加的移动速度（百分比，默认 0%）

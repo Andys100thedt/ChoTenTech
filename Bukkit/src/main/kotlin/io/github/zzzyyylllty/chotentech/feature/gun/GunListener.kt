@@ -124,18 +124,15 @@ object GunListener {
                 // 拦掉原版交互（铁锄会耕地、弩会装填），右键完全由枪械系统接管
                 event.isCancelled = true
                 val state = GunInstance.readEnsured(held, gun) ?: return
-                // 只有卡壳（jam == 1）能用右键拉栓解决；
-                // 严重故障（jam == 2）必须走菜单里的「排障」（不消耗材料），再拉栓一次。
-                if (state.jam >= 2) {
-                    sendActionBar(player, "<#E08A98>严重故障，需要排障 <#A9B4C3>| <#EFDF8F>按 F 打开菜单")
-                } else if (state.jam == 1) {
+                if (GunMaintenance.isScrapped(state)) {
+                    sendActionBar(player, "<#E08A98>枪械已报废 <#A9B4C3>| <#EFDF8F>只能左键近战")
+                } else if (GunMaintenance.needsFix(state)) {
+                    sendActionBar(player, "<#E08A98>请先${GunMaintenance.repairPrerequisite(state)} <#A9B4C3>| <#EFDF8F>按 F 打开菜单")
+                } else if (state.awaitingRepairBolt) {
                     // 按住右键时客户端每 4 tick 重发一次使用包：已经在拉栓就别重起读条，
                     // 否则新读条会把旧的顶掉，拉栓时间 > 0.2 秒的枪按住右键永远拉不完。
                     if (GunAction.snapshot(player)?.type == GunAction.ActionType.BOLT) return
                     GunAction.bolt(player, held)
-                } else if (state.durability <= 0.0) {
-                    // 损坏状态不提供拉栓 / 瞄准，提示近战（实际挥击由 onBrokenGunMelee 结算）
-                    sendActionBar(player, "<#E08A98>枪械已损坏 <#A9B4C3>| <#EFDF8F>左键当钝器使用")
                 } else {
                     // 按住右键瞄准：客户端按住期间会持续发「使用物品」包，每次调用都是续期，
                     // 松手后由 GunAim.tickHold 的超时逻辑自动退出瞄准。
@@ -174,7 +171,6 @@ object GunListener {
      * 客户端攻击生物发的是 `INTERACT_ENTITY` + 挥臂包，**不会**触发
      * `PlayerInteractEvent`。所以只靠 [onPlayerInteract] 的话：
      * - 完好枪械对着生物左键 → 不开枪，反而用铁锄的 `attack_damage` 打出一记近战；
-     * - 数据包入口 [GunPacketInput] 只接管 `AUTO` 模式的持续射击，SEMI / BURST 完全没反应。
      *
      * 这里把这一下统一接管：完好 → 转成开火；耐久归零 → 转成枪托近战。
      *
@@ -412,6 +408,7 @@ object GunListener {
 
         // 非潜行：F 一律开菜单（枪械 / 弹匣），不交换副手
         event.isCancelled = true
+        GunShoot.resetTrigger(player)
         submit(delay = 1, async = false) {
             if (!player.isOnline) return@submit
             // 下一 tick 重新判定主手：放包里被换掉时不要按过期的判断开界面
@@ -434,6 +431,7 @@ object GunListener {
     @SubscribeEvent(priority = EventPriority.LOW)
     fun onInventoryOpen(event: InventoryOpenEvent) {
         val player = event.player as? Player ?: return
+        GunShoot.resetTrigger(player)
         GunDialogSessions.forget(player)
     }
 
@@ -548,11 +546,12 @@ object GunListener {
 
         // 切枪后后坐 / 瞄准 / 热量镜像都不该跨枪继承，先无条件清状态
         // （此刻主手还是旧物品，clear 会把旧枪的模型写回 general）
-        GunStateManager.clear(player)
+        GunStateManager.clear(player, stowDisplay = nextGun == null, switchingHotbar = true)
 
         if (nextGun != null) {
             // 出枪（扣 draw-cost 手部体力，drawTicks 归零后才能开火）
-            GunAim.beginDraw(player, nextGun)
+            val drawing = GunAim.beginDraw(player, nextGun)
+            if (nextGun.id == GunModel.AR556_ID) GunModel.showHotbarSelection(player, event.newSlot, drawing)
         }
     }
 
@@ -570,7 +569,7 @@ object GunListener {
     @SubscribeEvent
     fun onQuit(event: PlayerQuitEvent) {
         val player = event.player
-        // 下线：清状态，连同按实例暂存的过热惩罚一起丢掉
+        // 下线：清理枪械会话
         GunStateManager.forget(player)
         pickupNoticeTick.remove(player.uniqueId)
         ArmorManager.clearNotice(player)
@@ -579,9 +578,8 @@ object GunListener {
         lastInteractTrace.remove(player.uniqueId)
         // 手部体力的「最后一次消耗时间」也是按 UUID 记的，下线一起清
         io.github.zzzyyylllty.chotentech.data.HandStamina.forget(player)
-        // 开火拒绝日志 / 射速提示的节流表同样按 UUID 记，之前漏清会无限增长
+        // 清除按玩家记录的开火日志节流与时钟
         GunShoot.forget(player)
-        // 数据包限流的滑动窗口也是按 UUID 记，同样必须随下线清理
         GunPacketInput.forget(player)
     }
 
@@ -593,11 +591,13 @@ object GunListener {
             GunModel.restoreGeneral(drop)
         }
         GunStateManager.clear(event.entity)
+        GunHud.forgetInspection(event.entity)
     }
 
     @SubscribeEvent
     fun onChangedWorld(event: PlayerChangedWorldEvent) {
         GunStateManager.clear(event.player)
+        GunHud.forgetInspection(event.player)
     }
 
     // ==================== 文本 ====================

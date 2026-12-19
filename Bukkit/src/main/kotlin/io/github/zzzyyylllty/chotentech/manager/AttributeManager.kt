@@ -78,6 +78,9 @@ fun registerCustomTypeFactory() {
 
 object AttributeManager {
 
+    /** 自然生命恢复属性 ID：读取实际值时要叠加肢体损毁倍率。 */
+    const val NATURAL_HEALTH_REGEN_ID = "natural_health_regen"
+
     // 跟随 config.yml 的 database 配置 (enable=true 时走 MySQL)
     val dataMapper by mapper<PlayerAttributeData>(db("config.yml", "database", "attributes.db"))
 
@@ -121,12 +124,25 @@ object AttributeManager {
     private val VALID_ID_PATTERN = Regex("^[a-z0-9_]+$")
 
     /**
+     * 已重命名的旧属性 ID → 新 ID。
+     *
+     * 仅用于兼容历史存档的修饰符、旧物品 `chotenatb` 键和旧配置；注册表里只保留新 ID。
+     */
+    private val LEGACY_ATTRIBUTE_ALIASES = mapOf(
+        "sanity_regeneration" to "sanity_regen",
+        "weight_limit_multiplier" to "weight_limit",
+    )
+
+    /**
      * 属性 ID 的规范形式：去掉首尾空白并转小写。
      *
      * 属性注册表、玩家属性缓存、物品 `chotenatb` 键、修饰符比较统一使用规范形式，
      * 这样命令 / NBT / 占位符里写成 `Spear_charge_level` 或 `spear_charge_level` 都能命中同一属性。
      */
-    fun canonicalAttributeId(id: String): String = id.trim().lowercase()
+    fun canonicalAttributeId(id: String): String {
+        val normalized = id.trim().lowercase()
+        return LEGACY_ATTRIBUTE_ALIASES[normalized] ?: normalized
+    }
 
     /** 按（大小写不敏感的）ID 取属性定义，未注册时返回 null */
     fun getAttributeType(id: String): AttributeType? = attributeRegistry[canonicalAttributeId(id)]
@@ -167,7 +183,8 @@ object AttributeManager {
             AttributeType("spawn_reinforcements", "僵尸增援概率", "spawn_reinforcements", 0.0),
             // 自定义扩展属性 (无 vanillaName 映射)
             AttributeType("max_sanity", "精神上限", null, 100.0, minValue = 0.0, maxValue = 1000.0),
-            AttributeType("sanity_regeneration", "精神回复", null, 0.0, isPercentage = false),
+            AttributeType("sanity_regen", "精神回复", null, 0.0),
+            AttributeType("sanity_regen_multiplier", "精神回复倍率", null, 1.0, minValue = 0.0),
             AttributeType("max_darkness", "阴暗上限", null, 100.0, minValue = 0.0, maxValue = 1000.0),
             AttributeType("max_custom_hunger", "饱食度上限", null, 100.0, minValue = 0.0, maxValue = 1000.0),
             AttributeType("max_custom_saturation", "饱和度上限", null, 100.0, minValue = 0.0, maxValue = 1000.0),
@@ -236,15 +253,25 @@ object AttributeManager {
             // 上限：PlayerData.maxHandStamina 直接读它，所以吃药 / 装备只要给这个属性加值即可
             AttributeType("hand_stamina_max", "手部体力上限", null, 100.0, minValue = 0.0, maxValue = 10000.0),
             // 回复倍率：1.0 = 100%（默认每秒回上限的 5%）；0 = 完全不回复
+            AttributeType("hand_stamina_regen", "手部体力回复", null, 5.0, minValue = 0.0,
+                description = "按手部体力上限的百分比表示的每秒基础回复量"),
             AttributeType("hand_stamina_regen_multiplier", "手部体力回复倍率", null, 1.0, minValue = 0.0),
             // 营养相关属性
+            AttributeType("stamina_regen", "体力回复", null, 4.0, minValue = 0.0,
+                description = "站立时每秒基础回复量，走路时减半"),
             AttributeType("stamina_regen_multiplier", "体力回复倍率", null, 1.0, minValue = 0.0),
             AttributeType("health_regen_multiplier", "生命回复倍率", null, 1.0, minValue = 0.0),
             AttributeType("health_regen", "生命恢复", null, 0.2, minValue = 0.0),
+            // 每秒自然恢复的生命值。实际值会按当前肢体损毁情况实时衰减：
+            // 头部或身体损毁时为 0，其余每损毁一个部位 ×0.6（见 BodyParts.naturalRegenMultiplier）。
+            AttributeType(
+                "natural_health_regen", "自然生命恢复", null, 1.0, minValue = 0.0,
+                description = "每秒自然恢复的生命值；头部或身体损毁时为0%，其余每损毁一个部位降低40%"
+            ),
             // 防御韧性：高伤害时防御效果打折，韧性减少折扣
             AttributeType("defense_toughness", "防御韧性", null, 0.0, minValue = 0.0),
             // 负重限制倍率：负重系统阈值乘以此值，默认1.0
-            AttributeType("weight_limit_multiplier", "负重限制", null, 1.0, minValue = 0.0),
+            AttributeType("weight_limit", "负重限制", null, 1.0, minValue = 0.0),
             // 禁止移动:值 >= 1.0 时拦截 PlayerMoveEvent
             AttributeType("deny_move", "禁止移动", null, 0.0, minValue = 0.0),
             // ===== 长矛冲锋 =====
@@ -260,8 +287,18 @@ object AttributeManager {
                 minValue = 0.0, isPercentage = true, description = "手持长矛冲锋时的移动速度提升百分比"
             ),
         )
-        val bodyAttributes = io.github.zzzyyylllty.chotentech.data.BodyParts.defaults.map { (id, max) ->
-            AttributeType("toughness_${id.lowercase()}_max", "${io.github.zzzyyylllty.chotentech.data.BodyParts.names[id]}最大韧性", null, max, minValue = 0.001)
+        val bodyParts = io.github.zzzyyylllty.chotentech.data.BodyParts
+        val bodyAttributes = bodyParts.defaults.map { (id, max) ->
+            AttributeType("toughness_${id.lowercase()}_max", "${bodyParts.names[id]}最大韧性", null, max, minValue = 0.001)
+        } + AttributeType(
+            "toughness_regen", "韧性恢复", null, 0.0, minValue = 0.0,
+            description = "每秒恢复的韧性总量，平分给所有未损毁的部位；损毁部位不参与平分，其份额由其它部位均分"
+        ) + AttributeType("toughness_regen_multiplier", "韧性恢复倍率", null, 1.0, minValue = 0.0) + bodyParts.defaults.map { (id, _) ->
+            // 每个部位独立的每秒恢复量：只有该部位自身未损毁时才生效，与 toughness_regen 的平分叠加。
+            AttributeType(
+                "toughness_${id.lowercase()}_regen", "${bodyParts.names[id]}韧性恢复", null, 0.0, minValue = 0.0,
+                description = "${bodyParts.names[id]}未损毁时每秒额外恢复的韧性；该部位损毁后不再恢复"
+            )
         } + AttributeType("water_max", "最大水分", null, 100.0, minValue = 0.001)
         for (type in builtins + bodyAttributes) {
             registerAttribute(type, RegistrationSource.BUILTIN)
@@ -1052,11 +1089,15 @@ object AttributeManager {
         val key = canonicalAttributeId(attributeId)
         val cache = attributeCache[player.uniqueId]
         val type = attributeRegistry[key]
-        if (cache != null) {
-            return cache[key] ?: type?.clamp(type.defaultValue) ?: 0.0
-        }
-        return type?.clamp(type.defaultValue) ?: 0.0
+        val raw = cache?.get(key) ?: type?.clamp(type.defaultValue) ?: 0.0
+        // natural_health_regen 的「实际计算值」要跟随肢体损毁实时变化。属性缓存只在装备/修饰符
+        // 变动时刷新，部位损毁不会触发它，所以这里在读取时再乘一次当前身体的倍率。
+        return if (key == NATURAL_HEALTH_REGEN_ID) raw * BodyParts.naturalRegenMultiplier(player.getData()?.bodyHealth)
+        else raw
     }
+
+    fun getRegenPerSecond(player: Player, attributeId: String): Double =
+        getAttributeValue(player, attributeId) * getAttributeValue(player, "${attributeId}_multiplier")
 
     /**
      * 获取任意生物的属性值

@@ -74,7 +74,7 @@ object SkillBuffManager {
             data.modifiers = mods
             AttributeManager.savePlayerData(data)
             val player = Bukkit.getPlayer(uuid)
-            if (player != null) AttributeManager.updatePlayer(player, async = true)
+            if (player != null) AttributeManager.updatePlayer(player, async = false)
         }
     }
 

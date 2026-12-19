@@ -1,0 +1,643 @@
+topaz: No name provided.
+aaaaa: <!i><#ffffff>AAAA
+basic_alloy_helmet: <!i><#9d9486>基础合金头盔
+basic_alloy_chestplate: <!i><#9d9486>基础合金护甲
+basic_alloy_leggings: <!i><#9d9486>基础合金护腿
+basic_alloy_boots: <!i><#9d9486>基础合金靴子
+black_diamond_helmet: <!i><#443c61>黑金刚石头盔
+black_diamond_chestplate: <!i><#443c61>黑金刚石护甲
+black_diamond_leggings: <!i><#443c61>黑金刚石护腿
+black_diamond_boots: <!i><#443c61>黑金刚石靴子
+bronze_boots: <!i><#b39270>青铜靴子
+bronze_chestplate: <!i><#b39270>青铜护甲
+bronze_helmet: <!i><#b39270>青铜头盔
+bronze_leggings: <!i><#b39270>青铜护腿
+diamond_helmet: <!i><#ade4e4>钻石头盔
+diamond_chestplate: <!i><#ade4e4>钻石护甲
+diamond_leggings: <!i><#ade4e4>钻石护腿
+diamond_boots: <!i><#ade4e4>钻石靴子
+emerald_boots: <!i><#ade4ad>绿宝石靴子
+emerald_chestplate: <!i><#ade4ad>绿宝石护甲
+emerald_helmet: <!i><#ade4ad>绿宝石头盔
+emerald_leggings: <!i><#ade4ad>绿宝石护腿
+gold_boots: <!i><#c1ac77>金靴子
+gold_chestplate: <!i><#c1ac77>金护甲
+gold_helmet: <!i><#c1ac77>金头盔
+gold_leggings: <!i><#c1ac77>金护腿
+iron_helmet: <!i><#dad8d8>铁头盔
+iron_chestplate: <!i><#dad8d8>铁护甲
+iron_leggings: <!i><#dad8d8>铁护腿
+iron_boots: <!i><#dad8d8>铁靴子
+leather_helmet: <!i><#c09c5d>鞣制皮帽
+leather_chestplate: <!i><#c09c5d>鞣制皮衣
+leather_leggings: <!i><#c09c5d>鞣制皮裤
+leather_boots: <!i><#c09c5d>鞣制皮靴
+mythril_boots: <!i><#e5eaf6>秘银靴子
+mythril_chestplate: <!i><#e5eaf6>秘银护甲
+mythril_helmet: <!i><#e5eaf6>秘银头盔
+mythril_leggings: <!i><#e5eaf6>秘银护腿
+npa_helmet: <!i><#cf6e6e>护统军头盔
+npa_chestplate: <!i><#cf6e6e>护统军护甲
+npa_leggings: <!i><#cf6e6e>护统军护腿
+npa_boots: <!i><#cf6e6e>护统军军靴
+ruby_boots: <!i><#db9494>红宝石靴子
+ruby_chestplate: <!i><#db9494>红宝石护甲
+ruby_helmet: <!i><#db9494>红宝石头盔
+ruby_leggings: <!i><#db9494>红宝石护腿
+sapphire_boots: <!i><#94a6db>蓝宝石靴子
+sapphire_chestplate: <!i><#94a6db>蓝宝石护甲
+sapphire_helmet: <!i><#94a6db>蓝宝石头盔
+sapphire_leggings: <!i><#94a6db>蓝宝石护腿
+steel_boots: <!i><#c3c9ce>钢靴子
+steel_chestplate: <!i><#c3c9ce>钢护甲
+steel_helmet: <!i><#c3c9ce>钢头盔
+steel_leggings: <!i><#c3c9ce>钢护腿
+ultra_alloy_boots: <!i><#aa86bb>终极合金靴子
+ultra_alloy_chestplate: <!i><#aa86bb>终极合金护甲
+ultra_alloy_helmet: <!i><#aa86bb>终极合金头盔
+ultra_alloy_leggings: <!i><#aa86bb>终极合金护腿
+ceshi_bow: <!i><#baa43e>测试之弓
+blizzard_green_tea: <!i><#84D1CB><bold>暴雪<#8FD4A6>绿茶
+insulin: <!i><#ade4ad>胰岛素
+wheat_seeds: <!i><#e4e4ad>小麦种子
+wheat: <!i><#e4e4ad>小麦
+carrot: <!i><#cfae6e>胡萝卜
+cooked_carrot: <!i><#cfae6e>烤胡萝卜
+potato: <!i><#c5b483>土豆
+cooked_potato: <!i><#e4e4ad>烤马铃薯
+poisonous_potato: <!i><#ade4ad>毒马铃薯
+pumpkin_slice: <!i><#cfae6e>南瓜片
+cooked_pumpkin_slice: <!i><#cfae6e>烤南瓜片
+pumpkin: <!i><#cfae6e>南瓜
+melon: <!i><#ade4ad>西瓜
+melon_slice: <!i><#ade4ad>西瓜片
+cactus: <!i><#ade4ad>仙人掌
+cooked_cactus: <!i><#ade4ad>烤仙人掌
+beetroot: <!i><#e4adad>甜菜
+cooked_beetroot: <!i><#e4adad>烤甜菜
+beetroot_seeds: <!i><#e4adad>甜菜种子
+pumpkin_seeds: <!i><#cfae6e>南瓜种子
+melon_seeds: <!i><#ade4ad>西瓜种子
+porkchop: <!i><#eabfbf>生猪排
+cooked_porkchop: <!i><#eabfbf>熟猪排
+beef: <!i><#e4adad>生牛肉
+cooked_beef: <!i><#e4adad>熟牛肉
+chicken: <!i><#eaeabf>生鸡肉
+cooked_chicken: <!i><#eaeabf>熟鸡肉
+mutton: <!i><#eabfbf>生羊肉
+cooked_mutton: <!i><#eabfbf>熟羊肉
+cocoa_beans: <!i><#976744>可可豆
+sugar_cane: <!i><#bfeabf>甘蔗
+apple: <!i><#e4adad>苹果
+red_mushroom: <!i><#e4adad>生红蘑菇
+cooked_red_mushroom: <!i><#e4adad>熟红蘑菇
+brown_mushroom: <!i><#a77963>生棕蘑菇
+cooked_brown_mushroom: <!i><#a77963>熟棕蘑菇
+apple_can: <!i><#cfae6e>苹果罐头
+bean_can: <!i><#cfae6e>茄汁豆罐头
+beef_can: <!i><#e4adad>红烧牛肉罐头
+berry: <!i><#e4adc9>野浆果
+bread: <!i><#cfbb6e>面包
+cola: <!i><#ad3a3a>“cokl” 可乐
+cola_nosugar: <!i><#c9c9c9>“cokl”牌 无糖可乐
+fish_can: <!i><#adc9e4>油浸鱼罐头
+french_fries: <!i><#e4e4ad>炸薯条
+ice_tea: <!i><#cfae6e>冰红茶
+jam: <!i><#cd6aad>果酱
+kola: <!i><#8762cb>K可乐
+liquid_pain: <!i><#cf6e6e>液态痛苦
+luck_milk_banana: <!i><#e4e4ad>幸运豆奶
+luck_milk_chocolate: <!i><#6e4225>幸运豆奶
+luck_milk_luck: <!i><#e4e4ad>幸运豆奶
+luck_milk_matcha: <!i><#3aad3a>幸运豆奶
+luck_milk_original: <!i><#f6f6e6>幸运豆奶
+luck_milk_strawberry: <!i><#e4adc9>草莓牛奶
+mongolia_tea: <!i><#cfae6e>蒙古奶茶
+muffin: <!i><#ad743a>松饼
+mushroom_can: <!i><#c9c9c9>蘑菇罐头
+orange_can: <!i><#cfae6e>橘子罐头
+oreo: <!i><#1f1f1f>奥利奥
+pie: <!i><#cfae6e>派
+pineapple_can: <!i><#e4e4ad>菠萝罐头
+pizza: <!i><#cf8e6e>披萨
+plum: <!i><#ad3aad>李子
+popcorn: <!i><#eaeabf>爆米花
+potato_can: <!i><#e4e4ad>土豆罐头
+potato_chips: <!i><#e4e4ad>薯片
+rose: <!i><#c5be9a>玫瑰<#6e6ecf>饮料
+sprite: <!i><#ade4ad>雪碧
+strawberry: <!i><#e4adad>草莓
+sweetcorn_can: <!i><#cfcf6e>甜玉米罐头
+taco: <!i><#e4e4ad>塔可
+tomato_can: <!i><#e4adad>番茄罐头
+twofacesoda: <!i><#ad3aad>两面派苏打
+waffle: <!i><#cfae6e>华夫饼
+beer: <!i><#cfae6e>啤酒
+bread_cubes: <!i><#cfbb6e>面包块
+chocolate: <!i><#6e4225>巧克力
+corned_beef: <!i><#e4adad>咸牛肉罐头
+cracker: <!i><#eaeabf>饼干
+crisps: <!i><#e4e4ad>脆片
+emergency_water_pack: <!i><#d0d5e2>应急水包
+exotic_butters: <!i><#e4e4ad>异域黄油
+jerky: <!i><#ad743a>肉干
+manba_tea: <!i><#c9ade4>曼巴茶
+max_noodles: <!i><#c6ecec>最大化泡面
+mayonnaise: <!i><#f6f6e6>蛋黄酱
+milk: <!i><#ffffff>牛奶
+milk_pack_tall: <!i><#ffffff>大盒牛奶
+moonshine: <!i><#c9c9c9>私酿烈酒
+mre: <!i><#6d6d47>单兵口粮
+natto_flavored_cola: <!i><#6e5025>纳豆味可乐
+oatmeal: <!i><#e1e1d1>袋装燕麦
+pineapple_juice: <!i><#cfcf6e>菠萝汁
+soda: <!i><#bfeaea>苏打水
+sugar_cube: <!i><#ffffff>方糖
+suntory_whisky: <!i><#cfae6e>三得利威士忌
+tno_noodles: <!i><#ad3a3a>“特浓”面条
+vodka: <!i><#bfd9ea>伏特加
+welcome_wine: <!i><#cfae6e>迎宾酒
+boiled_almond_water: <!i><#cfae6e>已煮沸的杏仁水
+rio: <!i><#e8bade>RIO酒水
+kfc: <!i><#e4e4ad>开封菜
+mcdonald: <!i><#e4e4ad>金拱门
+baked_potato: <!i><#c5b483>烤土豆
+barbecue: <!i><#c5b483>烧烤
+juda_chicken_chop: <!i><#c5b483>巨大™鸡排
+konjac: <!i><#615a5b>魔芋
+konjac_shuang: <!i><#a0463c>魔芋爽
+bitter_gourd: <!i><#76a76d>苦瓜
+medium_rare_steak: <!i><#76a76d>三分熟牛排
+brazilian_barbecue: <!i><#76a76d>旋转烤肉
+spider_leg: <!i><#c9c9c9>蜘蛛腿
+cooked_spider_leg: <!i><#c9c9c9>烤蜘蛛腿
+pizza_soup: <!i><#76a76d>披萨汤
+scits: <!i><#c79975>旱虾
+scits_can: <!i><#c79975>旱虾罐头
+herring_can: <!i><#c79975>鲱鱼罐头
+fried_rice: <!i><#e4e4ad>炒饭
+honey: <!i><#e4e4ad>蜂蜜
+royal_jelly: <!i><#e4e4ad>蜂王浆
+empty_injector: <!i><#c9c9c9>空针剂
+adrenaline_injector: <!i><#e0a1a1>肾上腺素
+etg_injector: <!i><#a1e0a1>ETG-Choten 再生型
+fast_stamina_injector: <!i><#a1b8e0>FAST 耐力针剂
+fast_strength_injector: <!i><#e0b8a1>FAST 力量针剂
+flower_of_fire_injector: <!i><#cf946e>“火焰花”针剂
+golden_apple_injector: <!i><#cfae6e>GApple 金苹果针剂
+inocentia_injector: <!i><#eeeeee>“无邪”针剂
+rainbow_injector: <!i><#e9bcd3>Rainbow 彩虹针剂
+transfer_stamina_injector: <!i><#c3a1e0>转移耐力针剂
+zako_healer_injector: <!i><#7fac7f>ZAKO 止血针剂
+mule_injector: <!i><#ac9d7f>MULE 针剂
+almond_bandage: <!i><#c9c9c9>杏仁绷带<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+sterile_bandage: <!i><#c9c9c9>军用消毒绷带<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+bandage: <!i><#c9c9c9>绷带<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+sanity_salt: <!i><#e4ade4>锂盐<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+hermes_madicinal: <!i><#ad3a3a>“赫尔墨斯”
+1hermes_madicinal: <!i><#ad3a3a><reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+ice_medkit: <!i><#E08A98>”冰块”医疗盒<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+tianlong_medkit: <!i><#E08A98>“天龙”医疗袋<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+pumpkin_medkit: <!i><#E08A98>“Pumpkin”南瓜派医疗袋<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+fanxing_medkit: <!i><#E08A98>“繁星”医疗包<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+onefirst_medkit: <!i><#E08A98>“OneFirst” 医疗包<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+xingchen_medkit: <!i><#E08A98>“XingChen's” 医疗箱<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+xingchen_medkit_2: <!i><#E08A98>“XingChen's” 一次性特制医疗箱<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+mosoon_medkit: <!i><#E08A98>“mosoon” 特别医疗箱<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+akacandy_medkit: <!i><#E08A98>“AkaCandy's” 专业医疗箱<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+6ch_vaseline: <!i><#cfae6e>6ch牌凡士林软膏<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+antibiotic: <!i><#3aadad>抗生素<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+zaped: <!i><#70b3ab>扎佩蒂止痛<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+epsilon_pills: <!i><#70b3ab>Epsilon药片<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+painkiller_pills: <!i><#c9c9c9>止疼药<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+sql_pills_aqua: <!i><#bae8e8>SQL <#3aadad>止痛片 <reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+sql_pills_purple: <!i><#dbbae8>SQL <#8d3bb1>止痛片 <reset> (${var:durabilityAsIn}$/${var:maxdurability}$)
+black_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#747474>黑色<!b>
+  <#A9B4C3>(永久有效)
+blue_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#adade4>蓝色访问区域<!b>
+  <#A9B4C3>(永久有效)
+border_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#ade4e4>繁星边防局<!b>
+  <#A9B4C3>(永久有效)
+fourty_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#4d698c>第四十集团军军备库<!b>
+  <#A9B4C3>(永久有效)
+green_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#ade4ad>自然保护区域<!b>
+  <#A9B4C3>(永久有效)
+lapis_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#4d698c>靛蓝武器库<!b>
+  <#A9B4C3>(永久有效)
+purple_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#ad3aad>紫色材料室<!b>
+  <#A9B4C3>(永久有效)
+red_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#e4adad>红色军备库<!b>
+  <#A9B4C3>(永久有效)
+substation_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#c79975>变电站区域<!b>
+  <#A9B4C3>(永久有效)
+twentyfour_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#3aadad>第二十四军军备库<!b>
+  <#A9B4C3>(永久有效)
+unity_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#c9c9c9>统一区物资仓库<!b>
+  <#A9B4C3>(永久有效)
+yellow_card: <!i><#e4ade4>ChoTenGroup<#F2F5FA><bold>·<#c5c15a>权限卡<#F2F5FA>·<#e4e4ad>黄色电子零件库<!b>
+  <#A9B4C3>(永久有效)
+engine_lubricating_oil: <!i><#e8dbba>引擎润滑油
+radio: <!i><#e8cfba>全自助便携式收音机
+fabric_skin: <!i><#c9c9a6>皮肤织物
+rag: <!i><#cacacc>破布
+advanced_ai_core: <!i><#d4b8ac>进阶级AI服务系统
+fibre: <!i><#e1f2d9>纤维
+rainbow_board: <!i><gradient:#E08A98:#DFBD7C:#EFDF8F:#8FD4A6:#84D1CB:#CDAEEF>彩虹色电路板
+advanced_wifi_sender: <!i><#deceb3>进阶 Wi-Fi 信号发射器
+flat_stone: <!i><#d9d9d9>平坦石材
+raw_coal: <!i><#9d968e>粗碳
+ice: <!i><#d4d4e6>冰
+blue_ice: <!i><#bad9e8>蓝冰
+atomic_gunpowder: <!i><#94dba6>原子火药
+gold_ingot_high: <!i><#e8e8ba>高纯度金锭
+red_board: <!i><#b07e7c>红色电路板
+birthday_card: <!i><#eabfbf>生日贺卡
+dust: <!i><#b8b8b8>灰尘
+basic_ai_core: <!i><#93dbc9>基础级AI服务系统
+gold_ingot_low: <!i><#cfbf6e>低纯度金锭
+red_tape: <!i><#cf6e6e>红色磁带
+basic_wifi_sender: <!i><#6eb6cf>基础WiFi发射器
+gold_ingot_medium: <!i><#c1ac77>中纯度金锭
+ruby: <!i><#c26b7c>红宝石
+black_diamond: <!i><#526969>黑金刚石
+green_board: <!i><#7cb093>绿色电路板
+silver_ingot: <!i><#d9d9d9>银锭
+blue_board: <!i><#93a1cc>蓝色电路板
+hard_plastic: <!i><#888888>硬质塑料
+silver_wire: <!i><#d3d3d3>银线
+blue_cone_gem: <!i><#869eb1>蓝色锥形宝石
+iron_ingot: <!i><#c8c8c8>铁锭
+skin_stealer_skin: <!i><#976744>窃皮者之皮
+blue_tape: <!i><#4848c2>蓝色磁带
+maidens_water: <!i><#decae6>蒙面女郎墨水
+brick_plate: <!i><#b16060>砖块板
+marshall_box: <!i><#52b7c2>马歇尔机箱
+stamp_collection: <!i><#dbbae8>集邮收藏集
+copper_wire: <!i><#e8beba>铜导线
+mr_waao_cleaner: <!i><#acacb2>“哇袄” <#d4d4de>先生管道清洁剂
+steel_ingot: <!i><#c3c9ce>钢锭
+deathmoths_mucus: <!i><#b3b39a>死亡飞蛾粘液
+olive_oil: <!i><#47c266>橄榄油
+stone: <!i><#a7a7a7>石材
+plank: <!i><#cfae6e>木板
+demon_core: <!i><#ecd1c6>恶魔核心
+plasma_ingot: <!i><#bfeaea>等离子锭
+storm_stone: <!i><#6e6ecf>风暴之石
+dendroga_alloy_ingot: <!i><#9d8e9d>澹涿浃暗色合金锭
+white_board: <!i><#F2F5FA>白<#2A2F3A>色<#F2F5FA>电<#2A2F3A>路<#F2F5FA>板
+dullers_core: <!i><#67677a>钝人核心
+plastic: <!i><#c9c4c7>塑料
+wood: <!i><#a38566>木材
+dullers_tissue: <!i><#858585>钝人组织
+precision_parts: <!i><#e5d8cd>精密零件
+emerald: <!i><#6ecf6e>绿宝石
+pro_ai_core: <!i><#bad4e8>专业级AI服务系统
+u_disk: <!i><#94AFE8>U盘
+battery: <!i><#ffffff>电池
+battery_set: <!i><#ffffff>电池组
+broken_disk: <!i><#e4adad>损坏的磁盘
+capacitor: <!i><#cfdee3>电容器
+cpu: <!i><#cfbf6e>CPU处理器
+disk: <!i><#cfdee3>磁盘
+drill: <!i><#c9c9c9>钻头
+dvd_drive: <!i><#747474>DVD驱动器
+fuel: <!i><#cfae6e>燃料
+glass_material: <!i><#cfdee3>玻璃材料
+graphics_card: <!i><#a1a1e0>显卡
+gunpowder_kangel: <!i><#cf6ecf>KA公司火药
+gunpowder_player: <!i><#c9c9c9>玩家火药
+gunpowder_rain: <!i><#adade4>雨之火药
+intelligence_folder: <!i><#976744>情报文件夹
+lighter: <!i><#d9d9d9>打火机
+light_bulb: <!i><#cfcf6e>灯泡
+milltary_cable: <!i><#849b53>军用电缆
+motor: <!i><#c9c9c9>马达
+nail: <!i><#d9d9d9>钉子
+power_supply: <!i><#a2a2a2>电源
+ram_stick: <!i><#ade4ad>内存条
+screw: <!i><#d9d9d9>螺丝
+screwdriver: <!i><#e4adad>螺丝刀
+tape: <!i><#d8cfc3>胶带
+tape_measure: <!i><#e4e4ad>卷尺
+thermite: <!i><#cf8e6e>铝热剂
+wrench: <!i><#c9c9c9>扳手
+bone: <!i><#cfcfcf>骨头
+cpufan: <!i><#bed6e9>CPU风扇
+cyan_brick_plate: <!i><#9ed2d2>青砖板
+dry_vine: <!i><#ac9b8a>枯藤
+matches: <!i><#d6b283>火柴
+paper: <!i><#f8f8f8>纸
+pcb: <!i><#7cbb97>PCB板
+phone: <!i><#9aa0bf>手机
+power_bank: <!i><#8087b1>充电宝
+rpliers: <!i><#e2a7a7>红钳
+vine: <!i><#7cbb97>藤蔓
+vpx: <!i><#ad95b7>VPX模块
+copper_ingot: <!i><#e8beba>铜锭
+fabric_magic: <!i><#b470c2>魔源布匹
+fabric_magic_ice: <!i><#b470c2>冰霜布匹
+glowstone_ingot: <!i><#e4e4ad>荧石锭
+glowstone_dust: <!i><#e4e4ad>荧石粉
+encryption_software: <!i><#4d698c>加密程序
+examination_paper: <!i><#ded7d5>试卷
+glowstone_bulb: <!i><#cfcf6e>荧石灯管
+led: <!i><#dad8d8>LED单元
+resistor_simple: <!i><#dad8d8>简易电阻
+raspberry_pi: <!i><#ade4ad>树莓派
+tutorial_sound_card: <!i><#ade4ad>奇怪的声卡
+sound_card: <!i><#ade4ad>声卡
+hearing_aid: <!i><#c5c15a>助听器
+ultraviolet_lamp: <!i><#ad3aad>紫外线灯
+soundproof_panel: <!i><#c9c9c9>隔音板
+record_player: <!i><#ad3aad>古董唱片机
+gear: <!i><#c9c9c9>齿轮
+hammer: <!i><#c9c9c9>工具锤
+game_controller_handle: <!i><#e4adad>游戏手柄
+trash_bag: <!i><#747474>垃圾袋
+colorful_trash_bag: <!i><#70b3ab>炫彩垃圾袋
+simple_watch: <!i><#70b3ab>简易电子表
+glass_bottle: <!i><#c9c9c9>玻璃瓶
+black: <!i><#747474>暗黑物质
+black_bone: <!i><#747474>黑色骨头
+hound_paw: <!i><#c9c9c9>猎犬爪牙
+scale: <!i><#e4e4ad>飞蛾鳞片
+acid_solution: <!i><#3aad3a>酸液
+smilers_head: <!i><#cfae6e>笑魇头颅
+spider_silk: <!i><#ffffff>蛛丝
+leather_unprocessed: <!i><#b3968c>未加工的皮革
+bursters_shell: <!i><#3aad3a>爆酸者甲壳
+id_tag: <!i><#3aad3a>身份识别牌
+six_seven: <!i><#3aad3a>金属数字
+basic_alloy_ingot: <!i><#d9d9d9>基础合金锭
+billon_ingot: <!i><#d9d9d9>银铜合金锭
+book: <!i><#976744>书
+brass_ingot: <!i><#c1ac77>黄铜锭
+bronze_ingot: <!i><#bc9e81>青铜锭
+carbon: <!i><#4e4e4e>碳
+compressed_carbon: <!i><#6e6e6e>压缩碳块
+charcoal: <!i><#5c5c5c>木炭
+clay_ball: <!i><#d8cfc3>粘土球
+coal: <!i><#393939>煤
+damascus_steel_ingot: <!i><#9f9f9f>大马士革钢锭
+diamond: <!i><#6ecfcf>钻石
+diamond_ingot: <!i><#6eb6cf>钻石锭
+flint: <!i><#9f9f9f>燧石
+flint_sharp: <!i><#c8c8c8>燧石碎片
+gold_silver_ingot: <!i><#EFDF8F>金<#F2F5FA>包<#A9B4C3>银
+lead_ingot: <!i><#747474>铅锭
+mythril_ingot: <!i><#93a1cc>秘银锭
+rainbow_alloy_ingot: <!i><#cf6ecf>彩虹合金锭
+raw_copper: <!i><#b29376>粗铜
+raw_gold: <!i><#c1ac77>粗金
+raw_iron: <!i><#c8c8c8>粗铁
+sapphire: <!i><#6e94cf>蓝宝石
+synthetic_diamond: <!i><#cadee6>人造钻石
+synthetic_emerald: <!i><#c7eac7>人造绿宝石
+synthetic_ruby: <!i><#cf6e6e>人造红宝石
+synthetic_sapphire: <!i><#cadee6>人造蓝宝石
+ultra_alloy_ingot: <!i><#a683c7>超合金锭
+smilers_bone: <!i><#cfae6e>笑魇骨头
+sealing_wax_uec: <!i><#ad3a3a>火漆-U.E.C.
+sealing_wax_meg: <!i><#e4e4ad>火漆-M.E.G.
+sealing_wax_bntg: <!i><#3aadad>火漆-B.N.T.G.
+wifi: <!i><#ffffff>Wi<#A9B4C3>Fi
+3d_vision_glasses: <!i><#6e6ecf><bold>3D视觉眼镜
+agrugua_unripe: <!i><#EFDF8F>亚格鲁格亚果-未成熟
+agrugua_ripe: <!i><#EFDF8F>亚格鲁格亚果-成熟
+agrugua_overripe: <!i><#EFDF8F>亚格鲁格亚果-过熟
+almond_water_blue: <!i><#bfd9ea>杏仁水
+almond_water_gray: <!i><#c9c9c9>杏仁水
+almond_water_green: <!i><#ade4ad>杏仁水
+almond_water_red: <!i><#e4adad>杏仁水
+candy_almond_mints: <!i><#CDAEEF><b>糖果</b> <#EFDF8F>杏仁薄荷糖
+candy_biting_bullets: <!i><#CDAEEF><b>糖果</b> <#B46572>咀嚼子弹
+candy_brainiacs: <!i><#CDAEEF><b>糖果</b> <#8FD4A6>小小天才
+candy_guns: <!i><#CDAEEF><b>糖果</b> <#DFBD7C>枪
+candy_hazardous_waste: <!i><#CDAEEF><b>糖果</b> <#6EA982>有害废料
+candy_silver_tongues: <!i><#CDAEEF><b>糖果</b> <#A9B4C3>银舌头
+candy_stanleys: <!i><#CDAEEF><b>糖果</b> <#5FA8A3>扁扁的Stanleys
+chocobytes_classic: '<!i><#cecc84>巧克力排 - 原味! '
+chocobytes_red: '<!i><#cf796e>巧克力排 - 摩卡摩卡! '
+chocobytes_white: '<!i><#ded6bf>巧克力排 - 超浓白巧! '
+dark_reparation_vials: <!i><#6E7A8C><bold>暗黑修复瓶
+dark_reparation_vials_navy: <!i><#6E7A8C><bold>暗黑修复瓶 <#acc3ba>绿松石色</#acc3ba>
+dark_reparation_vials_amethyst: <!i><#6E7A8C><bold>暗黑修复瓶 <#ad95b7>紫水晶色</#ad95b7>
+dark_reparation_vials_ruby: <!i><#6E7A8C><bold>暗黑修复瓶 <#cf9791>红宝石色</#cf9791>
+dark_reparation_vials_onyx: <!i><#6E7A8C><bold>暗黑修复瓶 <#4b4b4b>玛瑙黑色</#4b4b4b>
+dark_reparation_vials_turquoise: <!i><#6E7A8C><bold>暗黑修复瓶 <#92ccc6>绿松石色</#92ccc6>
+dark_reparation_vials_quartz: <!i><#6E7A8C><bold>暗黑修复瓶 <#e0e0e0>石英色</#e0e0e0>
+a_pack_of_dumb_gum: <!i><#e8d9ba><bold>一包呆呆口香糖
+dumb_gum: <!i><#e8d9ba><bold>呆呆口香糖
+lightningbottle_blue: <!i><#6e6ecf><bold>瓶装闪电 <#A9B4C3>[蓝色]
+lightningbottle_black: <!i><#636363><bold>瓶装闪电 <#A9B4C3>[黑色]
+greasy_marshmallows: <!i><#CDAEEF>油腻棉花糖
+melted_greasy_marshmallows: <!i><#CDAEEF>融化的油腻棉花糖
+lightningbottle_humanmade: <!i><#F2F5FA><bold>瓶装闪电 <#A9B4C3>[人造]
+object_100: <!i><#e4e4ad>超级杏仁水
+office_terminals: <!i><#84D1CB>办公终端
+pockets: <!i><#EFDF8F>“一些口袋”
+worn_sack: <!i><#A9B4C3>磨损的布袋
+royal_rations: <!i><#F2F5FA><b><i>皇家口粮
+seer_tea: <!i><#EFDF8F>“知茶”
+warpberries: <!i><#615a5b>跃迁浆果
+doc_blackhands: '<!i><#A9B4C3>文档: <#EFDF8F>物资偷盗者的信件'
+doc_maoseletter: '<!i><#A9B4C3>文档: <#EFDF8F>毛瑟的信件'
+nizxc_flash: <!i><#e9bebe>"Nizxc" 闪光弹
+zx_stun: <!i><#ded19b>"ZX" "和平建服" 震撼弹
+ice_stun: <!i><#c5d8ec>"ICEGame" "冰块" 震撼弹
+frontroad_grenade: <!i><#a7dacc>"FrontRoad" "前路" 手榴弹
+endroad_grenade: <!i><#ebc6d3>"EndRoad" "末路" 手榴弹
+6ch_grenade: <!i><#b7b4e5>"6CHM" "遗母" 手榴弹
+shakalaka_grenade: <!i><#e9dabf>"Shakalaka" 手榴弹
+b_shakalaka_grenade: <!i><#d2aba1>"B-Shakalaka" 手榴弹
+shengguang_grenade: <!i><#e9debd>"圣光" 荧光标记手榴弹
+hqlm_petrol: <!i><#d2aba1>"火钳刘明" 燃烧瓶
+firesalt_petrol: <!i><#d2aba1>火盐燃烧瓶
+strong_firesalt_petrol: <!i><#c18283>强火盐燃烧瓶
+bell: <!i><#A9B4C3>红外测距仪
+blackflag: <!i><#A9B4C3>流动大黑旗
+level4chest_key: <!i><#ad3a3a>level4木桶钥匙
+level4chest_key_2: <!i><#3aadad>板条箱
+level4chest_key_3: level4木桶钥匙
+minzepaper: <!i><#A9B4C3>有趣的资料
+rangefinder: <!i><#A9B4C3>红外测距仪
+basic_alloy_dagger: <!i><#9d9486>基础合金匕首
+basic_alloy_knife: <!i><#9d9486>基础合金小刀
+basic_alloy_sword: <!i><#9d9486>基础合金剑
+black_diamond_dagger: <!i><#443c61>黑金刚石匕首
+black_diamond_knife: <!i><#443c61>黑金刚石小刀
+black_diamond_sword: <!i><#443c61>黑金刚石剑
+bronze_dagger: <!i><#b39270>青铜匕首
+bronze_knife: <!i><#b39270>青铜小刀
+bronze_sword: <!i><#b39270>青铜剑
+cane: <!i><#c5b483>手杖
+diamond_dagger: <!i><#ade4e4>钻石匕首
+diamond_knife: <!i><#ade4e4>钻石小刀
+diamond_sword: <!i><#b4dfd9>钻石剑
+emerald_dagger: <!i><#ade4ad>绿宝石匕首
+emerald_knife: <!i><#ade4ad>绿宝石小刀
+emerald_sword: <!i><#ade4ad>绿宝石剑
+flint_dagger: <!i><#4a4a4a>燧石匕首
+flint_knife: <!i><#4a4a4a>燧石小刀
+flint_sword: <!i><#4a4a4a>燧石短刀
+gold_dagger: <!i><#c1ac77>金匕首
+gold_knife: <!i><#c1ac77>金小刀
+gold_sword: <!i><#c1ac77>金剑
+iron_dagger: <!i><#dad8d8>铁匕首
+iron_knife: <!i><#dad8d8>铁小刀
+iron_sword: <!i><#baa43e>铁剑
+revenge_katana: <!i><#ad3a3a>复仇之刃
+katana: <!i><#ad3a3a>武士刀
+mythril_dagger: <!i><#e5eaf6>秘银匕首
+mythril_knife: <!i><#e5eaf6>秘银小刀
+mythril_sword: <!i><#baa43e>秘银剑
+ruby_dagger: <!i><#db9494>红宝石匕首
+ruby_knife: <!i><#db9494>红宝石小刀
+ruby_sword: <!i><#db9494>红宝石剑
+sapphire_dagger: <!i><#94a6db>蓝宝石匕首
+sapphire_knife: <!i><#94a6db>蓝宝石小刀
+sapphire_sword: <!i><#94a6db>蓝宝石剑
+steel_dagger: <!i><#c3c9ce>钢匕首
+steel_knife: <!i><#c3c9ce>钢小刀
+steel_sword: <!i><#c3c9ce>钢剑
+ceshi_sword: <!i><#baa43e>测试之剑
+wooden_sword: <!i><#baa43e>木剑
+atom_spliter: <!i><#d9bae8>原子分裂者
+blunt_stone_sword: <!i><#b3b2ad>钝石剑
+bone_cone: <!i><#d2d4da>骨椎
+cadet_chopper: <!i><#fbf4f4>简易弯刀
+charged_electroplated_sword: <!i><#c5b483>充能电镀剑
+chopper: <!i><#fbf4f4>砍刀
+copper_sword: <!i><#e8cdc7>铜剑
+electroplated_sword: <!i><#c5b483>电镀剑
+embers_sword: <!i><#bd8370>余烬
+future_sword: <!i><#baa43e>未来合金剑
+gambler_sword: <!i><#baa43e>博徒之剑
+golden_sword: <!i><#c1ac77>金剑
+light_steel_sword: <!i><#9ac5c5>轻钢剑
+mystery_root_sword: <!i><#9ac59a>神秘根系之剑
+overloaded_electroplated_sword: <!i><#c1bf76>电镀剑-超载
+perpol_sword: <!i><#baa43e>木剑
+plating_sword: <!i><#c1bf76>电镀剑
+powered_electroplated_sword: <!i><#baa43e>动力电镀剑
+royal_sword: <!i><#a3ba4f>国王之剑
+rusty_sword: <!i><#c18d52>锈蚀铁剑
+sharp_stone_sword: <!i><#b0b0b0>锐利的石剑
+silver_sword: <!i><#d9d9d9>银剑
+excalibur_stone: <!i><#dad8d8>石中剑
+toy_sword: <!i><#ded7d5>玩具剑
+null_sword: <!i><#A9B4C3>null
+ultra_alloy_dagger: <!i><#aa86bb>终极合金匕首
+ultra_alloy_knife: <!i><#aa86bb>终极合金小刀
+ultra_alloy_sword: <!i><#aa86bb>终极合金剑
+basic_alloy_axe: <!i><#9d9486>基础合金斧
+basic_alloy_combataxe: <!i><#9d9486>基础合金战斧
+basic_alloy_hammer: <!i><#9d9486>基础合金锤
+basic_alloy_handaxe: <!i><#9d9486>基础合金手斧
+basic_alloy_hoe: <!i><#9d9486>基础合金锄
+basic_alloy_mattock: <!i><#9d9486>基础合金鹤嘴锄
+basic_alloy_pickaxe: <!i><#9d9486>基础合金镐
+basic_alloy_shovel: <!i><#9d9486>基础合金锹
+black_diamond_axe: <!i><#443c61>黑金刚石斧
+black_diamond_combataxe: <!i><#443c61>黑金刚石战斧
+black_diamond_hammer: <!i><#443c61>黑金刚石锤
+black_diamond_handaxe: <!i><#443c61>黑金刚石手斧
+black_diamond_hoe: <!i><#443c61>黑金刚石锄
+black_diamond_mattock: <!i><#443c61>黑金刚石鹤嘴锄
+black_diamond_pickaxe: <!i><#443c61>黑金刚石镐
+black_diamond_shovel: <!i><#443c61>黑金刚石锹
+bronze_axe: <!i><#b39270>青铜斧
+bronze_combataxe: <!i><#b39270>青铜战斧
+bronze_hammer: <!i><#b39270>青铜锤
+bronze_handaxe: <!i><#b39270>青铜手斧
+bronze_hoe: <!i><#b39270>青铜锄
+bronze_mattock: <!i><#b39270>青铜鹤嘴锄
+bronze_pickaxe: <!i><#b39270>青铜镐
+bronze_shovel: <!i><#b39270>青铜锹
+diamond_axe: <!i><#ade4e4>钻石斧
+diamond_combataxe: <!i><#ade4e4>钻石战斧
+diamond_hammer: <!i><#ade4e4>钻石锤
+diamond_handaxe: <!i><#ade4e4>钻石手斧
+diamond_hoe: <!i><#ade4e4>钻石锄
+diamond_mattock: <!i><#ade4e4>钻石鹤嘴锄
+diamond_pickaxe: <!i><#ade4e4>钻石镐
+diamond_shovel: <!i><#ade4e4>钻石锹
+emerald_axe: <!i><#ade4ad>绿宝石斧
+emerald_combataxe: <!i><#ade4ad>绿宝石战斧
+emerald_hammer: <!i><#ade4ad>绿宝石锤
+emerald_handaxe: <!i><#ade4ad>绿宝石手斧
+emerald_hoe: <!i><#ade4ad>绿宝石锄
+emerald_mattock: <!i><#ade4ad>绿宝石鹤嘴锄
+emerald_pickaxe: <!i><#ade4ad>绿宝石镐
+emerald_shovel: <!i><#ade4ad>绿宝石锹
+flint_axe: <!i><#4a4a4a>燧石斧
+flint_combataxe: <!i><#4a4a4a>燧石战斧
+flint_hammer: <!i><#4a4a4a>燧石锤
+flint_handaxe: <!i><#4a4a4a>燧石手斧
+flint_hoe: <!i><#4a4a4a>燧石锄
+flint_mattock: <!i><#4a4a4a>燧石鹤嘴锄
+flint_pickaxe: <!i><#4a4a4a>燧石镐
+flint_shovel: <!i><#4a4a4a>燧石锹
+gold_axe: <!i><#c1ac77>金斧
+gold_combataxe: <!i><#c1ac77>金战斧
+gold_hammer: <!i><#c1ac77>金锤
+gold_handaxe: <!i><#c1ac77>金手斧
+gold_hoe: <!i><#c1ac77>金锄
+gold_mattock: <!i><#c1ac77>金鹤嘴锄
+gold_pickaxe: <!i><#c1ac77>金镐
+gold_shovel: <!i><#c1ac77>金锹
+iron_axe: <!i><#dad8d8>铁斧
+iron_combataxe: <!i><#dad8d8>铁战斧
+iron_hammer: <!i><#dad8d8>铁锤
+iron_handaxe: <!i><#dad8d8>铁手斧
+iron_hoe: <!i><#dad8d8>铁锄
+iron_mattock: <!i><#dad8d8>铁鹤嘴锄
+iron_pickaxe: <!i><#dad8d8>铁镐
+iron_shovel: <!i><#dad8d8>铁锹
+mythril_axe: <!i><#e5eaf6>秘银斧
+mythril_combataxe: <!i><#e5eaf6>秘银战斧
+mythril_hammer: <!i><#e5eaf6>秘银锤
+mythril_handaxe: <!i><#e5eaf6>秘银手斧
+mythril_hoe: <!i><#e5eaf6>秘银锄
+mythril_mattock: <!i><#e5eaf6>秘银鹤嘴锄
+mythril_pickaxe: <!i><#e5eaf6>秘银镐
+mythril_shovel: <!i><#e5eaf6>秘银锹
+ruby_axe: <!i><#db9494>红宝石斧
+ruby_combataxe: <!i><#db9494>红宝石战斧
+ruby_hammer: <!i><#db9494>红宝石锤
+ruby_handaxe: <!i><#db9494>红宝石手斧
+ruby_hoe: <!i><#db9494>红宝石锄
+ruby_mattock: <!i><#db9494>红宝石鹤嘴锄
+ruby_pickaxe: <!i><#db9494>红宝石镐
+ruby_shovel: <!i><#db9494>红宝石锹
+sapphire_axe: <!i><#94a6db>蓝宝石斧
+sapphire_combataxe: <!i><#94a6db>蓝宝石战斧
+sapphire_hammer: <!i><#94a6db>蓝宝石锤
+sapphire_handaxe: <!i><#94a6db>蓝宝石手斧
+sapphire_hoe: <!i><#94a6db>蓝宝石锄
+sapphire_mattock: <!i><#94a6db>蓝宝石鹤嘴锄
+sapphire_pickaxe: <!i><#94a6db>蓝宝石镐
+sapphire_shovel: <!i><#94a6db>蓝宝石锹
+steel_axe: <!i><#c3c9ce>钢斧
+steel_combataxe: <!i><#c3c9ce>钢战斧
+steel_hammer: <!i><#c3c9ce>钢锤
+steel_handaxe: <!i><#c3c9ce>钢手斧
+steel_hoe: <!i><#c3c9ce>钢锄
+steel_mattock: <!i><#c3c9ce>钢鹤嘴锄
+steel_pickaxe: <!i><#c3c9ce>钢镐
+steel_shovel: <!i><#c3c9ce>钢锹
+ultra_alloy_axe: <!i><#aa86bb>终极合金斧
+ultra_alloy_combataxe: <!i><#aa86bb>终极合金战斧
+ultra_alloy_hammer: <!i><#aa86bb>终极合金锤
+ultra_alloy_handaxe: <!i><#aa86bb>终极合金手斧
+ultra_alloy_hoe: <!i><#aa86bb>终极合金锄
+ultra_alloy_mattock: <!i><#aa86bb>终极合金鹤嘴锄
+ultra_alloy_pickaxe: <!i><#aa86bb>终极合金镐
+ultra_alloy_shovel: <!i><#aa86bb>终极合金锹
+golden_necklace: <!i><#e4e4ad>金项链
+horse_sculpture: <!i><#cfae6e>飞马雕塑
+lion_sculpture: <!i><#e4e4ad>金狮雕
+necklace: <!i><#ade4ad>项链
+tank_sculpture: <!i><#8eaeae>战车模型
+tea_kettle: <!i><#e4adad>茶壶
+pro_gold_bar: <!i><#e4e4ad>超级大斤

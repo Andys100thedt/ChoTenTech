@@ -1,0 +1,21 @@
+strength:
+  display:
+    raw: "Strength"
+    default: "<#DFBD7C>力量</#DFBD7C>"
+    legacy: "&6力量"
+  level:
+    min: 0
+    start: 0
+    max: 100
+    display:
+      0:
+        default: "<#A9B4C3>Lv.%level%</#A9B4C3>"
+    exp:
+      0:
+        type: calculator
+        value: "%level% * 10 + 50"
+  gui:
+    material: "IRON_BLOCK"
+  agents:
+    onUpgrade:
+      js: |

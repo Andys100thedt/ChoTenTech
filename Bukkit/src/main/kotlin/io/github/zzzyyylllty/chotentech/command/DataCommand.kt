@@ -4,6 +4,8 @@ import io.github.zzzyyylllty.chotentech.data.AttributeModifier
 import io.github.zzzyyylllty.chotentech.data.ModifierSource
 import io.github.zzzyyylllty.chotentech.data.ModifierType
 import io.github.zzzyyylllty.chotentech.data.DataUtil
+import io.github.zzzyyylllty.chotentech.data.ChoTenDataHelper
+import io.github.zzzyyylllty.chotentech.function.body.BodyHealthManager
 import io.github.zzzyyylllty.chotentech.manager.AttributeManager
 import io.github.zzzyyylllty.chotentech.ChoTenTech.playerDataMap
 import io.github.zzzyyylllty.chotentech.data.HUDManager
@@ -38,7 +40,7 @@ import java.util.UUID
  * 子命令分组（前缀不冲突，按用途区分）：
  * - **原始数据**：`get` / `set` / `remove` / `clear` / `browse`（走 [DataUtil] 的字符串数据表）
  * - **冷却**：`getCooldown` / `setCooldown` / `removeCooldown` / `clearCooldown`
- * - **结构化字段**：`sanity` / `hunger` / `nutrition` / `injury` / `stamina` / `reputation` / `affection`
+ * - **结构化字段**：`sanity` / `hunger` / `nutrition` / `stamina` / `reputation` / `affection`
  * - **杂项**：`editor`（编辑器模式开关）/ `hud`（临时 HUD）/ `warehouse`（仓库信息）/ `interfere`（干预配置）
  */
 @CommandHeader(
@@ -338,6 +340,45 @@ object DataCommand {
             }
             suggestion<CommandSender> { _, _ ->
                 interfereConfigs.keys.toList()
+            }
+        }
+    }
+
+    @CommandBody
+    val water = subCommand {
+        player("user") {
+            dynamic("operation") {
+                suggestion<CommandSender> { _, _ -> listOf("+", "-", "=") }
+                decimal("value", listOf("100.0", "50.0", "10.0", "0.0")) {
+                    execute<CommandSender> { sender, context, _ ->
+                        val player = context.player("user").castSafely<Player>() ?: run {
+                            sender.sendComponent("<#E08A98>玩家不存在")
+                            return@execute
+                        }
+                        val data = player.getData() ?: run {
+                            sender.sendComponent("<#E08A98>玩家数据为空")
+                            return@execute
+                        }
+                        val value = context["value"].toDoubleOrNull()?.takeIf { it.isFinite() } ?: run {
+                            sender.sendComponent("<#E08A98>数值必须是有限数")
+                            return@execute
+                        }
+                        val operation = context["operation"]
+                        if (operation !in listOf("+", "-", "=")) {
+                            sender.sendComponent("<#E08A98>未知的运算类型，可用: + - =")
+                            return@execute
+                        }
+                        BodyHealthManager.syncMaxima(player, data.bodyHealth)
+                        val current = data.bodyHealth.water
+                        val requested = when (operation) {
+                            "+" -> current + value
+                            "-" -> current - value
+                            else -> value
+                        }
+                        ChoTenDataHelper(player).setWater(requested.coerceIn(0.0, data.bodyHealth.maxWater))
+                        sender.sendComponent("<#84D1CB>${player.name} 的水分 = <#EFDF8F>${data.bodyHealth.water}/${data.bodyHealth.maxWater}")
+                    }
+                }
             }
         }
     }

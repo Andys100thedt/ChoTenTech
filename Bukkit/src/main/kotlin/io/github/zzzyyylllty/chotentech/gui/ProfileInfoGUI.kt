@@ -94,6 +94,7 @@ class ProfileInfoGUI(private val target: Player) {
             lore += loreInfo(io.github.zzzyyylllty.chotentech.data.BodyParts.names[part.id] ?: part.id, "${"%.1f".format(part.toughness)}/${"%.1f".format(part.maxToughness)} ${part.state}")
         }
         lore += loreInfo("水分", "${"%.1f".format(data.bodyHealth.water)}/${"%.1f".format(data.bodyHealth.maxWater)}")
+        lore += loreInfo("韧性恢复", "<#F2F5FA>${"%.2f".format(AttributeManager.getRegenPerSecond(target, "toughness_regen"))}/秒")
         lore += loreInfo("饥饿", "<#F2F5FA>${"%.1f".format(data.customHunger)} <#A9B4C3>/ <#F2F5FA>${"%.1f".format(data.maxCustomHunger)}")
         lore += loreInfo("饱和度", "<#F2F5FA>${"%.1f".format(data.customSaturation)} <#A9B4C3>/ <#F2F5FA>${"%.1f".format(data.maxCustomSaturation)}")
         meta.lore(lore.toComponent())
@@ -140,7 +141,10 @@ class ProfileInfoGUI(private val target: Player) {
         attr("magic_damage", "魔法伤害")
         attr("fire_attack_chance", "火焰攻击几率", "%", 100.0)
         lore += loreSpace()
+        attr("stamina_regen", "体力基础恢复", "/秒")
         attr("stamina_regen_multiplier", "体力回复倍率", "x")
+        attr("hand_stamina_regen", "手部体力基础恢复", "%/秒")
+        attr("hand_stamina_regen_multiplier", "手部体力回复倍率", "x")
         attr("health_regen_multiplier", "生命回复倍率", "x")
 
         meta.lore(lore.toComponent())

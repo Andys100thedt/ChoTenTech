@@ -1,0 +1,109 @@
+# 医疗包只负责移除伤势与恢复韧性；生命不再由医疗包直接恢复，
+# 而是按 natural_health_regen 属性每秒自然回复（头部/身体损毁时为 0）。
+ice_medkit:
+  maxheal: 30
+  healspeed: 10
+  healrate: 1
+  time:
+    pre: 1
+    per: 1
+    post: 1
+  cost:
+    food: 4
+    san: 0
+
+tianlong_medkit:
+  maxheal: 56
+  healspeed: 8
+  healrate: 1
+  time:
+    pre: 1
+    per: 1
+    post: 1
+  cost:
+    food: 4
+    san: 0
+
+pumpkin_medkit:
+  maxheal: 72
+  healspeed: 8
+  healrate: 1
+  time:
+    pre: 2
+    per: 1
+    post: 2
+  cost:
+    food: 2
+    san: 0.05
+
+fanxing_medkit:
+  maxheal: 100
+  healspeed: 10
+  healrate: 1
+  time:
+    pre: 3
+    per: 1
+    post: 3
+  cost:
+    food: 2
+    san: 0.25
+
+onefirst_medkit:
+  maxheal: 72
+  healspeed: 12
+  healrate: 1
+  removedebuff:
+    fracture: 50
+  time:
+    pre: 2
+    per: 1
+    post: 2
+  cost:
+    food: 3
+    san: 0
+
+xingchen_medkit:
+  maxheal: 105
+  healspeed: 15
+  healrate: 1
+  removedebuff:
+    fracture: 35
+  time:
+    pre: 0.5
+    per: 0.5
+    post: 0.5
+  cost:
+    food: 4
+    san: 0.5
+
+mosoon_medkit:
+  maxheal: 256
+  healspeed: 32
+  healrate: 1
+  removedebuff:
+    fracture: 30
+  time:
+    pre: 5
+    per: 1.5
+    post: 2
+  cost:
+    food: 2
+    san: 0
+
+akacandy_medkit:
+  maxheal: 200
+  healspeed: 25
+  healrate: 1
+  removedebuff:
+    minor_bleed: 50
+    major_bleed: 180
+    fracture: 50
+  time:
+    pre: 3
+    per: 1
+    post: 1.5
+  cost:
+    food: 0
+    san: 0
+
+# 治疗期间可正常走路，前摇、治疗和后摇均禁止疾跑。

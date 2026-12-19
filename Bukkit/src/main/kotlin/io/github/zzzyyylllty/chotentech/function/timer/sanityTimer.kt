@@ -27,7 +27,8 @@ fun sanityTimer() {
         for (player in Bukkit.getOnlinePlayers()) {
             val data = playerDataMap[player.uniqueId.toString()] ?: continue
             val cfg = data.activeLevel?.sanity ?: continue
-            if (cfg.regen <= 0.0 && !cfg.safe) continue
+            val regen = (cfg.regen + data.sanityRegeneration) * data.sanityRegenMultiplier
+            if (regen <= 0.0 && !cfg.safe) continue
 
             val min = resolveSanityMin(cfg.min, data.effectiveMaxSanity)
             if (data.sanity >= min) continue
@@ -35,7 +36,7 @@ fun sanityTimer() {
             if (cfg.safe) {
                 data.sanity = min
             } else {
-                data.sanity = (data.sanity + cfg.regen).coerceAtMost(min)
+                data.sanity = (data.sanity + regen).coerceAtMost(min)
             }
         }
     }

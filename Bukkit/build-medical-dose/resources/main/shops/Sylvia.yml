@@ -1,0 +1,119 @@
+Sylvia:
+  name: "<#DFBD7C>西尔维亚"
+  items:
+    # Lv.1 - 基础设备
+    examination_paper:
+      id: sertraline:examination_paper
+      buy: money:480
+      sell: money:192
+    simple_watch:
+      id: sertraline:simple_watch
+      buy: money:900
+      sell: money:360
+    # Lv.2 - 通信设备
+    basic_wifi_sender:
+      id: sertraline:basic_wifi_sender
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:480
+    advanced_wifi_sender:
+      id: sertraline:advanced_wifi_sender
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:480
+    radio:
+      id: sertraline:radio
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 3
+        player-reset: 24h
+      buy: money:3000
+    ram_stick:
+      id: sertraline:ram_stick
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 3
+        player-reset: 24h
+      buy: money:3000
+    wifi:
+      id: sertraline:wifi
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:6000
+    phone:
+      id: sertraline:phone
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:900
+    # Lv.3 - 高级设备
+    sound_card:
+      id: sertraline:sound_card
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3200
+    hearing_aid:
+      id: sertraline:hearing_aid
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3200
+    ultraviolet_lamp:
+      id: sertraline:ultraviolet_lamp
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      buy: money:480
+    soundproof_panel:
+      id: sertraline:soundproof_panel
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      buy: money:480
+    record_player:
+      id: sertraline:record_player
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3300
+    3d_vision_glasses:
+      id: sertraline:3d_vision_glasses
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3000

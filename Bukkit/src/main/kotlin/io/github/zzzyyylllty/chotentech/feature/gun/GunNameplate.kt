@@ -244,6 +244,7 @@ object GunNameplate {
         }
         val flag = when {
             state.durability <= 0.0 -> " <#E08A98>损坏"
+            state.awaitingRepairBolt -> " <#EFDF8F>待拉栓"
             state.jam >= 2 -> " <#E08A98>严重故障"
             state.jam == 1 -> " <#EFDF8F>卡壳"
             else -> ""

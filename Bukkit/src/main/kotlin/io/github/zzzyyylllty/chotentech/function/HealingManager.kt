@@ -1,10 +1,11 @@
 package io.github.zzzyyylllty.chotentech.function
 
+import io.github.zzzyyylllty.chotentech.listener.syncSprintFood
+import io.github.zzzyyylllty.sertraline.Sertraline
 import io.github.zzzyyylllty.chotentech.data.*
 import io.github.zzzyyylllty.chotentech.function.body.BodyHealthManager
 import io.github.zzzyyylllty.chotentech.function.bleedout.BleedoutManager
 import io.github.zzzyyylllty.chotentech.function.surgery.SurgeryManager
-import io.github.zzzyyylllty.chotentech.manager.AttributeManager
 import io.github.zzzyyylllty.chotentech.util.toComponent
 import io.github.zzzyyylllty.sertraline.item.rebuildDisplay
 import io.papermc.paper.dialog.Dialog
@@ -37,13 +38,15 @@ object HealingManager {
         val slot: Int,
         val profile: PlayerData,
         val partId: String?,
-        val healHealth: Boolean,
         var totalHealed: Double = 0.0,
         var phase: HealingPhase = HealingPhase.PRE,
         var phaseTicks: Int = 0,
-        var healInterval: Int = 0,
+        var duration: Int = phaseTicks,
         var postReason: PostReason = PostReason.COMPLETE
-    )
+    ) {
+        internal var remainingDurability = config.durability
+        internal val animation = MedkitAnimation()
+    }
     private val states = mutableMapOf<UUID, HealingState>()
     private var task: PlatformExecutor.PlatformTask? = null
     fun isHealing(uuid: UUID) = states[uuid]?.phase?.let { it != HealingPhase.POST } ?: false
@@ -62,6 +65,7 @@ object HealingManager {
         tag["sertraline_data"]?.asCompound()?.put("durability", value)
         tag.saveTo(item)
         item.rebuildDisplay(player)
+        if (Sertraline.api().getId(item) == "akacandy_medkit") TabletModel.update("akacandy_medkit", item)
     }
 
     fun enter(player: Player, config: HealConfig, item: ItemStack) {
@@ -72,20 +76,17 @@ object HealingManager {
         BodyHealthManager.syncMaxima(player, body)
         val slot = player.inventory.heldItemSlot
         val snapshot = item.clone()
-        fun button(label: String, part: String?, hp: Boolean, quick: Boolean = false): ActionButton =
+        fun button(label: String, part: String?, quick: Boolean = false): ActionButton =
             ActionButton.builder(label.toComponent()).width(220).action(DialogAction.customClick({ _, audience ->
                 if (audience == player) submit {
                     if (!player.isOnline || player.getData() !== data || player.inventory.heldItemSlot != slot ||
                         player.inventory.itemInMainHand != snapshot || BleedoutManager.isDowned(player.uniqueId)) return@submit
-                    // 快速治疗优先选「这份医疗包能移除伤势」的部位：quickTreatmentPart 只看韧性
-                    // 缺口与部位权重，不关心能否移除伤势，先选它会在唯一可治疗部位只有骨折时
-                    // 报出「该部位没有可治疗项目」这种误导性提示。
                     val selected = if (quick) {
-                        (body.parts.values.firstOrNull {
-                            !it.destroyed && it.effects.keys.any { type -> type in config.removeDebuff }
-                        } ?: body.quickTreatmentPart())?.id
+                        val remaining = durability(player.inventory.itemInMainHand)
+                        (body.quickTreatmentPart()?.takeIf { BodyTreatment.canTreat(it, remaining, 0.0, config) }
+                            ?: body.parts.values.firstOrNull { BodyTreatment.canTreat(it, remaining, 0.0, config) })?.id
                     } else part
-                    begin(player, config, player.inventory.itemInMainHand, selected, hp)
+                    begin(player, config, player.inventory.itemInMainHand, selected)
                 }
             }, ClickCallback.Options.builder().uses(1).build())).build()
         val buttons = mutableListOf<ActionButton>()
@@ -93,26 +94,15 @@ object HealingManager {
             val effects = part.effects.keys.joinToString("、")
             val state = if (part.destroyed) "损毁，无法治疗" else effects.ifEmpty { "正常" }
             val label = "${BodyParts.names[part.id]} ${num(part.toughness)}/${num(part.maxToughness)} $state"
-            // ①②：移除伤势、恢复韧性。
-            buttons += button(label, part.id, false)
-            // ③：同一次治疗里，该部位韧性回满后用当轮剩余额度继续恢复血量。
-            if (config.hpLeast >= 0 && !part.destroyed) {
-                buttons += button("$label ＋血量", part.id, true)
-            }
+            buttons += button(label, part.id)
         }
-        buttons += button("快速治疗受损部位", null, false, true)
-        if (config.hpLeast >= 0) {
-            buttons += button("快速治疗，随后恢复血量（韧性>${num(config.hpLeast)}%）", null, true, true)
-            // 单独的「仅恢复血量」按钮：不治韧性，只走第三步。门槛不满足时按下会说明原因。
-            buttons += button("仅恢复血量（需全身韧性>${num(config.hpLeast)}%）", null, true)
-        }
+        buttons += button("快速治疗受损部位", null, true)
         player.showDialog(Dialog.create { factory -> factory.empty().apply {
             base(DialogBase.builder("选择医疗部位".toComponent()).pause(false).canCloseWithEscape(true)
                 .afterAction(DialogBase.DialogAfterAction.CLOSE)
                 .body(listOf(
-                    DialogBody.plainMessage("结算顺序：① 移除所选部位伤势 → ② 恢复该部位韧性 → ③ 恢复血量。".toComponent()),
-                    DialogBody.plainMessage("带「＋血量」的按钮在第 ② 步回满后，用当轮剩余额度执行第 ③ 步。".toComponent()),
-                    DialogBody.plainMessage("「仅恢复血量」跳过 ①②，且每轮都重新检查全身韧性需严格大于 ${num(config.hpLeast)}%。".toComponent()),
+                    DialogBody.plainMessage("结算顺序：先恢复所选部位韧性，再逐个处理可负担的伤势。".toComponent()),
+                    DialogBody.plainMessage("每项伤势单独占一轮，扣除对应耐久，不占韧性治疗量。".toComponent()),
                 )).build())
             type(DialogType.multiAction(buttons, null, 2))
         } })
@@ -121,49 +111,32 @@ object HealingManager {
     private fun num(value: Double): String =
         if (value == Math.floor(value) && abs(value) < 1e15) value.toLong().toString() else "%.1f".format(value)
 
-    /**
-     * 治疗减速的兜底过期时间（毫秒）。
-     *
-     * 理论治疗时长 = pre + per × 轮数 + post，再留 20 秒余量。轮数按 maxHeal / healSpeed
-     * 估算，并夹在 1..200 之间：maxHeal 配得极大（例如 9999）时不会算出几十分钟的减速残留。
-     */
-    private fun slowExpireMillis(config: HealConfig): Long {
-        val rounds = if (config.healSpeed > 0.0 && config.perTime > 0.0)
-            (config.maxHeal / config.healSpeed).coerceIn(1.0, 200.0) * config.perTime
-        else 60.0
-        return ((config.preTime + rounds + config.postTime + 20.0) * 1000.0).toLong()
-    }
-
-    private fun begin(player: Player, config: HealConfig, item: ItemStack, partId: String?, hp: Boolean) {
+    private fun begin(player: Player, config: HealConfig, item: ItemStack, partId: String?) {
         if (isInHealingOrPost(player.uniqueId) || BleedoutManager.isDowned(player.uniqueId) ||
             SurgeryManager.isInSurgeryOrPost(player.uniqueId)) return
         val data = player.getData() ?: return
         val part = partId?.let { data.bodyHealth.parts[it] }
-        if (part?.destroyed == true) {
+        if (part == null) {
+            player.sendActionBar("<#EFDF8F>没有可治疗的部位".toComponent()); return
+        }
+        if (part.destroyed) {
             player.sendActionBar("<#E08A98>损毁肢体不能接受常规治疗".toComponent()); return
         }
-        val canRemove = part?.effects?.keys?.any { it in config.removeDebuff } == true
-        val canRepair = part != null && part.percentage < 1 && config.maxHeal > 0 && config.healSpeed > 0
-        val canHp = hp && config.hpLeast >= 0 && data.bodyHealth.toughnessPercentage > config.hpLeast &&
-            player.health < (player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH)?.value ?: 20.0)
-        if (!canRemove && !canRepair && !canHp) {
-            // 门槛/血量已满这类拒绝很常见，直接说清楚，别让人以为是物品坏了。
-            val current = data.bodyHealth.toughnessPercentage
-            val maxHp = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH)?.value ?: 20.0
-            val message = when {
-                hp && config.hpLeast < 0 -> "该医疗包不能恢复血量（hpleast: -1）"
-                hp && current <= config.hpLeast ->
-                    "全身韧性 ${num(current)}% 未超过 ${num(config.hpLeast)}%，暂不能恢复血量"
-                hp && player.health >= maxHp -> "血量已满"
-                else -> "该部位没有可治疗项目"
-            }
-            player.sendActionBar("<#EFDF8F>$message".toComponent())
+        val canRemove = part.effects.keys.any { it in config.removeDebuff }
+        val canRepair = part.percentage < 1 && config.maxHeal > 0 && config.healSpeed > 0
+        if (!canRemove && !canRepair) {
+            // 「没有可移除伤势 / 韧性已满」很常见，直接说清楚，别让人以为是物品坏了。
+            player.sendActionBar("<#EFDF8F>该部位没有可治疗项目".toComponent())
             return
         }
         val remaining = durability(item)
         if (remaining <= 0) {
             // 之前这里是静默 return：玩家已经开过弹窗、选过部位，点完什么都不会发生。
             player.sendActionBar("<#E08A98>医疗包耐久已耗尽，无法使用".toComponent())
+            return
+        }
+        if (!BodyTreatment.canTreat(part, remaining, 0.0, config)) {
+            player.sendActionBar("<#E08A98>医疗包耐久不足以处理该部位伤势".toComponent())
             return
         }
         val slot = player.inventory.heldItemSlot
@@ -190,20 +163,18 @@ object HealingManager {
             }
             if (remaining.amount > 0) player.world.dropItemNaturally(player.location, remaining)
         }
+        player.isSprinting = false
+        MedkitAnimation.stopConsumable(player)
         player.inventory.setItem(slot, useItem)
-        states[player.uniqueId] = HealingState(config, useItem.clone(), slot, data,
-            partId, hp, phaseTicks = (config.preTime * 4).toInt())
+        val state = HealingState(config, useItem.clone(), slot, data, partId, phaseTicks = ticks(config.preTime))
+        state.remainingDurability = remaining
+        states[player.uniqueId] = state
+        syncSprintFood(player)
+        state.animation.render(player, state)
         // 理疗经验：SkillManager 里那套按物品分类给经验的实现原本没有任何调用点，
         // 注释还写着「由 HealingManager.enter 调用」。放在 begin 而不是 enter，
         // 是为了避免玩家反复开关弹窗刷经验。
         SkillManager.givePhysiotherapyXp(player, useItem)
-        if (config.slow > 0) AttributeManager.addModifier(player.uniqueId, AttributeModifier(
-            attributeId = "movement_speed", value = -config.slow / 100,
-            type = ModifierType.PERCENT, source = ModifierSource.HEALING, slot = AttributeSlot.OTHER,
-            // 治疗减速是临时效果，但修饰符和别的属性修饰符一样会落库：进程崩溃 / 玩家被踢 /
-            // cleanup 漏跑时，这条减速会永久留在玩家数据里。给一个有界的兜底过期时间，
-            // 即使泄漏也会自己消失，不用等管理员手工清。
-            expireOn = System.currentTimeMillis() + slowExpireMillis(config)))
         config.soundPre.play(player)
     }
 
@@ -211,9 +182,11 @@ object HealingManager {
         states[player.uniqueId]?.takeIf { it.phase != HealingPhase.POST }?.let { post(player, it, reason) }
     }
     private fun post(player: Player, state: HealingState, reason: PostReason) {
+        state.animation.startPost(state)
         state.phase = HealingPhase.POST
         state.postReason = reason
-        state.phaseTicks = (state.config.postTime * 4).toInt()
+        state.duration = ticks(state.config.postTime)
+        state.phaseTicks = state.duration
         when (reason) {
             PostReason.COMPLETE -> state.config.soundComplete.play(player)
             PostReason.CANCELLED -> state.config.soundCancel.play(player)
@@ -221,44 +194,62 @@ object HealingManager {
         }
     }
 
+    private fun ticks(seconds: Double) = (seconds * 20).toInt().coerceAtLeast(0)
+
     @Awake(LifeCycle.ACTIVE)
-    fun startHealingTick() { task = submit(period = 5) { tick() } }
+    fun startHealingTick() { task = submit(period = 1) { tick() } }
     @Awake(LifeCycle.DISABLE)
     fun stopHealingTick() {
         task?.cancel()
         states.keys.toList().forEach { cleanup(it) }
     }
     private fun cleanup(uuid: UUID) {
-        states.remove(uuid)
-        AttributeManager.removeModifiersByAttribute(uuid, "movement_speed", ModifierSource.HEALING)
+        val state = states.remove(uuid) ?: return
+        Bukkit.getPlayer(uuid)?.let {
+            syncSprintFood(it)
+            state.animation.stop(it)
+        }
     }
     private fun tick() {
         for ((uuid, state) in states.toMap()) {
             // 单个玩家出错不能打断整轮：treat 里会碰 NBT / 属性同步 / 音效，
-            // 一次异常会让当轮剩余玩家的治疗全部漏结算，而且 5 tick 后重复同一处异常。
+            // 一次异常会让当轮剩余玩家的治疗全部漏结算。
             try {
                 val player = Bukkit.getPlayer(uuid)
                 if (player == null || player.isDead || player.getData() !== state.profile) { cleanup(uuid); continue }
-                if (state.phase == HealingPhase.POST) {
-                    if (--state.phaseTicks <= 0) { cleanup(uuid); state.config.soundEnd.play(player) }
-                    continue
-                }
-                if (BleedoutManager.isDowned(uuid)) { post(player, state, PostReason.CANCELLED); continue }
+                if (player.isSprinting) player.isSprinting = false
                 val held = player.inventory.itemInMainHand
-                if (player.inventory.heldItemSlot != state.slot || held != state.item || held.amount <= 0) {
-                    post(player, state, PostReason.ITEM_LOST); continue
+                val sameSlot = player.inventory.heldItemSlot == state.slot
+                val sameItem = sameSlot && held == state.item
+                if (state.phase == HealingPhase.POST) {
+                    state.phaseTicks--
+                } else if (!sameItem || held.amount <= 0) {
+                    post(player, state, PostReason.ITEM_LOST)
+                } else if (BleedoutManager.isDowned(uuid)) {
+                    post(player, state, PostReason.CANCELLED)
+                } else if (--state.phaseTicks <= 0) {
+                    if (state.phase == HealingPhase.PRE) {
+                        state.phase = HealingPhase.HEALING
+                        state.config.soundStart.play(player)
+                    } else {
+                        treat(player, state, held)
+                        if (held.amount <= 0) state.item.amount = 0 else state.item.itemMeta = held.itemMeta
+                    }
+                    if (state.phase == HealingPhase.HEALING) {
+                        state.duration = ticks(state.config.perTime).coerceAtLeast(1)
+                        state.phaseTicks = state.duration
+                    }
                 }
-                if (state.phase == HealingPhase.PRE) {
-                    if (--state.phaseTicks > 0) continue
-                    state.phase = HealingPhase.HEALING
-                    state.config.soundStart.play(player)
+                if (state.phase == HealingPhase.POST && state.phaseTicks <= 0) {
+                    cleanup(uuid)
+                    state.config.soundEnd.play(player)
+                } else if (sameItem || (sameSlot && state.item.amount == 0 && held.type.isAir)) {
+                    state.animation.render(player, state)
+                } else {
+                    state.animation.stop(player)
                 }
-                if (--state.healInterval > 0) continue
-                state.healInterval = (state.config.perTime * 4).toInt().coerceAtLeast(1)
-                treat(player, state, held)
-                state.item.itemMeta = held.itemMeta
-                state.item.amount = held.amount
             } catch (e: Exception) {
+                cleanup(uuid)
                 io.github.zzzyyylllty.chotentech.util.devLog("[Medkit] 治疗 tick 异常（$uuid）: ${e.message}")
             }
         }
@@ -268,40 +259,27 @@ object HealingManager {
         val config = state.config
         val body = state.profile.bodyHealth
         val part = state.partId?.let { body.parts[it] }
-        if (part?.destroyed == true) { post(player, state, PostReason.CANCELLED); return }
+        if (part == null || part.destroyed) { post(player, state, PostReason.CANCELLED); return }
         val available = durability(held)
         if (available <= 0) { post(player, state, PostReason.ITEM_LOST); return }
-        val maxHp = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH)?.value ?: 20.0
-        val result = BodyTreatment.apply(body, state.partId, state.healHealth, maxHp - player.health,
-            available, state.totalHealed, config.maxHeal, config.healSpeed, config.healRate,
-            config.hpLeast, config.removeDebuff)
+        val result = BodyTreatment.apply(body, state.partId, available, state.totalHealed,
+            config.maxHeal, config.healSpeed, config.healRate, config.removeDebuff)
         val dur = result.durability
         val changed = result.changed
-        // treated 是「韧性与血量合计」的额度占用，血量已包含在内，不要再叠加 hpHealed。
         state.totalHealed += result.treated
-        // 走 EntityRegainHealthEvent，让「生命」技能经验（SkillManager.onEntityRegainHealth）
-        // 与其它监听恢复的插件能观察到这次治疗。直接写 player.health 会静默绕过它们。
-        if (result.hpHealed > 0) {
-            val regain = org.bukkit.event.entity.EntityRegainHealthEvent(
-                player, result.hpHealed, org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.CUSTOM
-            )
-            Bukkit.getPluginManager().callEvent(regain)
-            if (!regain.isCancelled) player.health = minOf(maxHp, player.health + regain.amount)
-        }
         BodyHealthManager.syncPenalties(player, body)
-        val hpEligible = state.healHealth && config.hpLeast >= 0 && body.toughnessPercentage > config.hpLeast
         if (changed) {
+            state.remainingDurability = dur
             setDurability(held, dur, player)
             state.profile.customHunger = (state.profile.customHunger - config.costFood).coerceAtLeast(0.0)
             state.profile.sanity = (state.profile.sanity - config.costSan).coerceAtLeast(0.0)
             config.soundHeal.play(player)
         }
-        val done = result.blocked || !changed || state.totalHealed + 1e-9 >= config.maxHeal ||
-            ((part == null || part.percentage >= 1) && (!hpEligible || player.health >= maxHp))
+        val done = !changed || !BodyTreatment.canTreat(part, dur, state.totalHealed, config)
         when {
             dur <= 1e-9 -> post(player, state, PostReason.ITEM_LOST)
             // blocked 只可能来自「想移除的伤势付不起耐久」，不能当成正常完成悄悄收尾。
-            result.blocked -> {
+            done && part.effects.keys.any { it in config.removeDebuff } -> {
                 player.sendActionBar("<#E08A98>耐久不足，未能移除该伤势".toComponent())
                 post(player, state, PostReason.COMPLETE)
             }

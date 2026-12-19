@@ -1,0 +1,170 @@
+办公室旅馆通道:
+  name: 办公室旅馆通道
+
+  agent:
+    onAlready: 
+      - tell color "&6这个电源已经启动了。"
+    onPrepare: 
+      - title color "&e&l!" subtitle color "&c&l电源已激活"
+      - command papi inline "broadcast <#F2F5FA>全体人员请注意，废弃办公室<#EFDF8F>{{ &powername }}</#EFDF8F>电源的供电程序将在<#8FD4A6>10秒</#8FD4A6>后开始。" as console
+    onStart: 
+      - command papi inline "broadcast <#F2F5FA>废弃办公室<#EFDF8F>{{ &powername }}</#EFDF8F>电源的供电程序已开始运作。" as console
+    onClose: 
+      - command papi inline "broadcast <#F2F5FA>废弃办公室<#EFDF8F>{{ &powername }}</#EFDF8F>电源的供电程序正在停止。" as console
+    onCloseEnd: 
+      - command papi inline "broadcast <#F2F5FA>废弃办公室<#EFDF8F>{{ &powername }}</#EFDF8F>电源的供电程序已正常关闭。" as console
+
+  leverPos:
+    world: "Area3"
+    x: 39872
+    y: 7
+    z: 98
+
+  openDelaySeconds: 10
+  activeDurationSeconds: 100
+
+  openingAnimation:
+    enabled: true
+    particle: END_ROD
+    particleCount: 20
+    sound: BLOCK_LEVER_CLICK
+    volume: 1.0
+    pitch: 1.0
+    durationTicks: 20
+    intervalTicks: 2
+
+  closingAnimation:
+    enabled: true
+    particle: SMOKE_NORMAL
+    particleCount: 15
+
+  obstacles:
+    gate1:
+      id: "gate1"
+      mode: RESTORE_BLOCKS
+
+#      blocks:
+#        0:
+#          world: "world"
+#          x: 101
+#          y: 64
+#          z: 200
+#        1:
+#          world: "world"
+#          x: 102
+#          y: 64
+#          z: 200
+      cuboid:
+        pos1:
+          world: "Area3"
+          x: 39920
+          y: 3
+          z: 109
+        pos2:
+          world: "Area3"
+          x: 39913
+          y: -1
+          z: 109
+
+      sequentialConfig:
+        enabled: true
+        openDirection: LEFT_TO_RIGHT
+        reverseOnClose: true
+        blocksPerStep: 1
+        stepDelayTicks: 2
+
+        openEffect:
+          enabled: true
+          particle: WHITE_SMOKE
+          count: 8
+
+        closeEffect:
+          enabled: true
+          particle: WHITE_SMOKE
+          count: 6
+
+办公室楼梯间:
+  name: 办公室楼梯间
+
+  agent:
+    onAlready: 
+      - tell color "&6这个电源已经启动了。"
+    onPrepare: 
+      - title color "&e&l!" subtitle color "&c&l电源已激活"
+      - command papi inline "broadcast <#F2F5FA>全体人员请注意，废弃办公室<#EFDF8F>上层楼梯间大门</#EFDF8F>活塞门将在<#8FD4A6>30秒</#8FD4A6>后开始供电。" as console
+    onStart: 
+      - command papi inline "broadcast <#F2F5FA>废弃办公室<#EFDF8F>上层楼梯间大门</#EFDF8F>电力正常。请尽快前往。" as console
+    onClose: 
+      - command papi inline "broadcast <#F2F5FA>废弃办公室<#EFDF8F>上层楼梯间大门</#EFDF8F>大门正在落下，请注意安全。" as console
+    onCloseEnd: 
+      - command papi inline "broadcast <#F2F5FA>废弃办公室<#EFDF8F>上层楼梯间大门</#EFDF8F>大门已落下。" as console
+
+  leverPos:
+    world: "Area3"
+    x: 39852
+    y: 41
+    z: -1
+
+  openDelaySeconds: 30
+  activeDurationSeconds: 300
+
+  openingAnimation:
+    enabled: true
+    particle: END_ROD
+    particleCount: 20
+    sound: BLOCK_LEVER_CLICK
+    volume: 1.0
+    pitch: 1.0
+    durationTicks: 20
+    intervalTicks: 2
+
+  closingAnimation:
+    enabled: true
+    particle: SMOKE_NORMAL
+    particleCount: 15
+
+  obstacles:
+    gate1:
+      id: "gate1"
+      mode: RESTORE_BLOCKS
+
+#      blocks:
+#        0:
+#          world: "world"
+#          x: 101
+#          y: 64
+#          z: 200
+#        1:
+#          world: "world"
+#          x: 102
+#          y: 64
+#          z: 200
+      cuboid:
+        pos1:
+          world: "Area3"
+          x: 39909
+          y: 40
+          z: 53
+        pos2:
+          world: "Area3"
+          x: 39909
+          y: 43
+          z: 57
+
+      sequentialConfig:
+        enabled: true
+        openDirection: LEFT_TO_RIGHT
+        reverseOnClose: true
+        blocksPerStep: 1
+        stepDelayTicks: 2
+
+        openEffect:
+          enabled: true
+          particle: WHITE_SMOKE
+          count: 8
+
+        closeEffect:
+          enabled: true
+          particle: WHITE_SMOKE
+          count: 6
+

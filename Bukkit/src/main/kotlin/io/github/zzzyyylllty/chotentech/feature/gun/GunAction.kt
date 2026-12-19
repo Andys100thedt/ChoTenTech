@@ -35,7 +35,13 @@ object GunAction {
     }
 
     /** 供 HUD / 菜单读取的动作快照。 */
-    data class ActionSnapshot(val type: ActionType, val progress: Double, val percent: Int)
+    data class ActionSnapshot(
+        val type: ActionType,
+        val progress: Double,
+        val percent: Int,
+        val incomingMagazine: String? = null,
+        val firstPoseProgress: Double = 0.0,
+    )
 
     // ==================== 统一读条（→ TimedActionRunner） ====================
 
@@ -145,7 +151,7 @@ object GunActionConstants {
     /** 故障等级：卡壳（拉栓即可解除）。 */
     const val JAM_STUCK = 1
 
-    /** 故障等级：严重故障（必须先排障，不能换弹 / 拉栓）。 */
+    /** 故障等级：严重故障（必须先检视弹仓、再排障，不能换弹 / 拉栓）。 */
     const val JAM_SEVERE = 2
 
     /** 人机功效满值（ME 百分制的 100）。 */
@@ -171,9 +177,6 @@ object GunActionConstants {
 
     /** 压弹 / 退弹的 ME 惩罚：耗时 × `(1 + (1 - MEratio) * 本值)`，ME 为 0 时多 50%。 */
     const val AMMO_MOVE_ME_PENALTY = 0.5
-
-    /** 排障后耐久至少抬到上限的这个比例（50%）。 */
-    const val FIX_DURABILITY_RATIO = 0.5
 
     /** 1 游戏刻对应的毫秒数（拾取冷却 tick → 毫秒换算）。 */
     const val MS_PER_TICK = 50L

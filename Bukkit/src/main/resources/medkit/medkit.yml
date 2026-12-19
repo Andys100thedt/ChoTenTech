@@ -1,8 +1,9 @@
+# 医疗包只负责移除伤势与恢复韧性；生命不再由医疗包直接恢复，
+# 而是按 natural_health_regen 属性每秒自然回复（头部/身体损毁时为 0）。
 ice_medkit:
   maxheal: 30
   healspeed: 10
   healrate: 1
-  hpleast: 85
   time:
     pre: 1
     per: 1
@@ -15,7 +16,6 @@ tianlong_medkit:
   maxheal: 56
   healspeed: 8
   healrate: 1
-  hpleast: 85
   time:
     pre: 1
     per: 1
@@ -28,7 +28,9 @@ pumpkin_medkit:
   maxheal: 72
   healspeed: 8
   healrate: 1
-  hpleast: 85
+  removedebuff:
+    minor_bleed: 30
+    major_bleed: 180
   time:
     pre: 2
     per: 1
@@ -41,7 +43,6 @@ fanxing_medkit:
   maxheal: 100
   healspeed: 10
   healrate: 1
-  hpleast: 85
   time:
     pre: 3
     per: 1
@@ -54,7 +55,6 @@ onefirst_medkit:
   maxheal: 72
   healspeed: 12
   healrate: 1
-  hpleast: 85
   removedebuff:
     fracture: 50
   time:
@@ -69,13 +69,12 @@ xingchen_medkit:
   maxheal: 105
   healspeed: 15
   healrate: 1
-  hpleast: 85
   removedebuff:
     fracture: 35
   time:
-    pre: 0.5
-    per: 0.5
-    post: 0.5
+    pre: 2
+    per: 1
+    post: 2
   cost:
     food: 4
     san: 0.5
@@ -84,7 +83,6 @@ mosoon_medkit:
   maxheal: 256
   healspeed: 32
   healrate: 1
-  hpleast: 85
   removedebuff:
     fracture: 30
   time:
@@ -99,7 +97,6 @@ akacandy_medkit:
   maxheal: 200
   healspeed: 25
   healrate: 1
-  hpleast: 85
   removedebuff:
     minor_bleed: 50
     major_bleed: 180
@@ -112,18 +109,15 @@ akacandy_medkit:
     food: 0
     san: 0
 
-# ===== 每个医疗包还可以选配下面两项（不写就用默认值）=====
-#
-# slow:   治疗期间降低的移动速度百分比（0~100），默认 50，即 -50% 移速。
-#         写 0 表示治疗期间不减速。
-#
-# cancel: 治疗期间哪些行为会打断治疗，默认 [walk, sprint, jump, attack, fall]。
-#         可选值只有 walk / sprint / jump / attack / fall；
-#         写成 cancel: [] 表示治疗期间不做任何打断判定。
-#         注意副作用：按 F 切换主手物品永远会中断治疗，这一条不受 cancel 控制。
-#
-# 示例（取消掉「走路」打断、并把减速降到 30%）：
-#
-#   akacandy_medkit:
-#     slow: 30
-#     cancel: [sprint, jump, attack, fall]
+# 治疗期间可正常走路，前摇、治疗和后摇均禁止疾跑。
+
+xingchen_medkit_2:
+  maxheal: 40
+  healspeed: 20
+  healrate: 1
+  removedebuff: {}
+  time:
+    pre: 0.7
+    per: 0.3
+    post: 0.7
+  cost: {food: 0, san: 0}

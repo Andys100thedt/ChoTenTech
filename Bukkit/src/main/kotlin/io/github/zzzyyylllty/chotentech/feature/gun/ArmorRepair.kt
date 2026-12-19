@@ -1,5 +1,6 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
+import io.github.zzzyyylllty.chotentech.data.BodyHitRegion
 import io.github.zzzyyylllty.chotentech.player.sendComponent
 import org.bukkit.Material
 import org.bukkit.command.CommandSender
@@ -28,8 +29,7 @@ object ArmorRepair {
         sender.sendComponent(buildString {
             appendLine("<#84D1CB>■ <#EFDF8F>当前护甲")
             for (piece in pieces) {
-                val coverage = listOf("HEAD", "BODY", "STOMACH", "LEGS", "ARMS")
-                    .filter { ArmorManager.covers(piece, it) }
+                val coverage = formatArmorCoverage(BodyHitRegion.values().filter { ArmorManager.covers(piece, it) })
                 appendLine(
                     "  <#EFDF8F>${piece.slot}<#A9B4C3> ${piece.data.id}" +
                         " <#6E7A8C>|</#6E7A8C> 防御 <#F2F5FA>${GunDebugCommand.num(piece.data.defense)}" +

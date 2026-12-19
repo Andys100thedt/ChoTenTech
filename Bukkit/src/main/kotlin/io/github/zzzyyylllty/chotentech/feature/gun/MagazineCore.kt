@@ -7,7 +7,6 @@ import taboolib.module.nms.ItemTag
 import taboolib.module.nms.ItemTagList
 import taboolib.module.nms.getItemTag
 import kotlin.math.roundToInt
-import kotlin.random.Random
 
 /**
  * 弹匣公共层（P2）：把「弹匣物品」的 NBT 读写、容量换算、七档文字、检视文案
@@ -230,26 +229,26 @@ object MagazineCore {
      * | 区间 | 文案 |
      * |---|---|
      * | = 0 | 空 |
-     * | ≤ 20% | 所剩无几 |
-     * | ≤ 40% | 较少 |
-     * | ≤ 60% | 一半 |
-     * | ≤ 80% | 较多 |
-     * | < 100% | 几乎满载 |
+     * | 0–20%（不含两端） | 所剩无几 |
+     * | 20–39% | 不足一半 |
+     * | 40–59% | 大约一半 |
+     * | 60–79% | 超过一半 |
+     * | 80–99% | 几乎全满 |
      * | = 100% | 满 |
      */
     fun fillText(percent: Double): String = tierText(tierIndex(percent))
 
-    /** 百分比 → 七档序号（0=空 … 6=满），[inspectTextOf] 的抖动基于它。 */
+    /** 百分比 → 七档序号（0=空 … 6=满）。 */
     fun tierIndex(percent: Double): Int {
         val p = percent.coerceIn(0.0, 1.0)
         return when {
             p <= 0.0 -> 0
-            p <= 0.2 -> 1
-            p <= 0.4 -> 2
-            p <= 0.6 -> 3
-            p <= 0.8 -> 4
-            p < 1.0 -> 5
-            else -> 6
+            p >= 1.0 -> 6
+            p >= 0.8 -> 5
+            p >= 0.6 -> 4
+            p >= 0.4 -> 3
+            p >= 0.2 -> 2
+            else -> 1
         }
     }
 
@@ -257,10 +256,10 @@ object MagazineCore {
     fun tierText(index: Int): String = when (index.coerceIn(0, 6)) {
         0 -> "<#E08A98>空"
         1 -> "<#E08A98>所剩无几"
-        2 -> "<#DFBD7C>较少"
-        3 -> "<#DFBD7C>一半"
-        4 -> "<#EFDF8F>较多"
-        5 -> "<#8FD4A6>几乎满载"
+        2 -> "<#DFBD7C>不足一半"
+        3 -> "<#DFBD7C>大约一半"
+        4 -> "<#EFDF8F>超过一半"
+        5 -> "<#8FD4A6>几乎全满"
         else -> "<#84D1CB>满"
     }
 
@@ -271,7 +270,7 @@ object MagazineCore {
      *
      * 精度规则（设计文档 §3）：
      * - `mag.ammoInspectionAccuracy == 1` → 精确到发（`7/8`）；
-     * - 否则给七档文字 + **±1 档随机抖动**，所以连续两次检视可能不一样。
+     * - 否则按真实余量显示七档文字。
      *
      * @param player 检视者（保留参数以对齐接口，P2 的文案不区分玩家）
      */
@@ -288,17 +287,7 @@ object MagazineCore {
     @Suppress("UNUSED_PARAMETER")
     fun inspectTextOf(mag: MagData?, ammo: List<String>): String {
         if (mag == null) return "<#E08A98>无法识别的弹匣"
-        val capacity = mag.capacity.coerceAtLeast(0)
-        val exact = mag.ammoInspectionAccuracy >= 1
-        val ratio = percent(ammo, capacity)
-
-        val countText = if (exact) {
-            "<#F2F5FA>${ammo.size}</#F2F5FA><#6E7A8C>/</#6E7A8C><#F2F5FA>$capacity</#F2F5FA>"
-        } else {
-            val jitter = Random.nextInt(3) - 1
-            tierText(tierIndex(ratio) + jitter)
-        }
-        val hint = if (exact) "" else " <#6E7A8C>(±1 档)</#6E7A8C>"
+        val countText = inspectionCountText(mag, ammo)
 
         val kinds = if (ammo.isEmpty()) {
             "<#6E7A8C>无</#6E7A8C>"
@@ -311,8 +300,17 @@ object MagazineCore {
         }
 
         return "<#A9B4C3>弹匣 <#EFDF8F>${mag.id}</#EFDF8F> " +
-            "<gray>|</gray> $countText$hint " +
+            "<gray>|</gray> $countText " +
             "<gray>|</gray> <#A9B4C3>弹种 $kinds"
+    }
+
+    internal fun inspectionCountText(mag: MagData?, ammo: List<String>): String {
+        if (mag == null) return "<#E08A98>无法识别的弹匣"
+        val capacity = mag.capacity.coerceAtLeast(0)
+        if (mag.ammoInspectionAccuracy >= 1) {
+            return "<#F2F5FA>${ammo.size}</#F2F5FA><#6E7A8C>/</#6E7A8C><#F2F5FA>$capacity</#F2F5FA>"
+        }
+        return fillText(percent(ammo, capacity))
     }
 
     // ==================== 丢弃冷却 ====================

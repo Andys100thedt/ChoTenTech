@@ -280,6 +280,7 @@ object ProfileManager {
 
     /** Load a profile's PlayerData from DB (without shared fields) — 缓存优先,避免主线程 DB 读取 */
     fun loadProfileData(uuid: String, profileId: String): PlayerData? {
+        if (profileId.isEmpty()) return null
         ensureSchema()
         val key = profileCacheKey(uuid, profileId)
         profileDataCache.get(key)?.let { return it }

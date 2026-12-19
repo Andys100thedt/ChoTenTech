@@ -1,0 +1,21 @@
+woodcutting:
+  display:
+    raw: "Woodcutting"
+    default: "<#6EA982>伐木</#6EA982>"
+    legacy: "&2伐木"
+  level:
+    min: 0
+    start: 0
+    max: 100
+    display:
+      0:
+        default: "<#A9B4C3>Lv.%level%</#A9B4C3>"
+    exp:
+      0:
+        type: calculator
+        value: "%level% * 10 + 50"
+  gui:
+    material: "IRON_AXE"
+  agents:
+    onUpgrade:
+      js: |

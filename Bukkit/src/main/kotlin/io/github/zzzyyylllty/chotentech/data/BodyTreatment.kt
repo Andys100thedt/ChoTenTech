@@ -1,45 +1,51 @@
 package io.github.zzzyyylllty.chotentech.data
 
-/** Pure treatment transaction, shared by the runtime and regression tests. */
+/**
+ * Pure treatment transaction, shared by the runtime and regression tests.
+ *
+ * 医疗包只处理「移除伤势 + 恢复韧性」。血量不再由医疗包直接恢复，
+ * 而是交给 `natural_health_regen` 驱动的自然恢复（见 `listener/onFoodTimer.kt`）。
+ */
 object BodyTreatment {
-    data class Result(val durability: Double, val treated: Double, val hpHealed: Double,
-                      val changed: Boolean, val blocked: Boolean = false) {
-        /**
-         * [treated] 是本次**已占用**的 `maxheal` / `healspeed` 额度，血量部分已经含在里面；
-         * 这里把韧性那一段单独拆出来以便阅读，不要用它再去做额度累加（会重复计算血量）。
-         */
-        val toughnessHealed: Double get() = treated - hpHealed
+    data class Result(val durability: Double, val treated: Double,
+                      val changed: Boolean, val blocked: Boolean = false)
+
+    private sealed interface Operation {
+        data class Repair(val amount: Double) : Operation
+        data class Remove(val type: String, val cost: Double) : Operation
     }
 
-    fun apply(body: PlayerBodyHealth, partId: String?, healHealth: Boolean, hpMissing: Double,
-              durability: Double, alreadyTreated: Double, maxHeal: Double, healSpeed: Double,
-              healRate: Double, hpLeast: Double, removeDebuff: Map<String, Double>): Result {
-        val part = partId?.let { body.parts[it] }
-        if (partId != null && (part == null || part.destroyed)) return Result(durability, 0.0, 0.0, false, true)
-        var dur = durability.coerceAtLeast(0.0)
-        var changed = false
-        for ((type, cost) in removeDebuff) {
-            if (part?.effects?.containsKey(type) != true) continue
-            if (dur + 1e-9 < cost) return Result(dur, 0.0, 0.0, changed, true)
-            dur = (dur - cost).coerceAtLeast(0.0)
-            part.effects.remove(type)
-            if (type == MAJOR_BLEED) body.applyEffect(part.id, WOUND, durationMs = 240_000)
-            changed = true
+    private fun next(part: BodyPart, durability: Double, alreadyTreated: Double,
+                     maxHeal: Double, healSpeed: Double, healRate: Double,
+                     removeDebuff: Map<String, Double>): Operation? {
+        if (part.destroyed || durability <= 0.000001) return null
+        val amount = minOf(part.maxToughness - part.toughness, maxHeal - alreadyTreated,
+            healSpeed, if (healRate > 0) durability / healRate else Double.MAX_VALUE)
+        if (amount > 1e-9) return Operation.Repair(amount)
+        return removeDebuff.entries.firstOrNull { (type, cost) ->
+            type in part.effects && cost <= durability + 1e-9
+        }?.let { Operation.Remove(it.key, it.value) }
+    }
+
+    fun canTreat(part: BodyPart, durability: Double, alreadyTreated: Double, config: HealConfig): Boolean =
+        next(part, durability, alreadyTreated, config.maxHeal, config.healSpeed,
+            config.healRate, config.removeDebuff) != null
+
+    fun apply(body: PlayerBodyHealth, partId: String?, durability: Double, alreadyTreated: Double,
+              maxHeal: Double, healSpeed: Double, healRate: Double,
+              removeDebuff: Map<String, Double>): Result {
+        val part = body.parts[partId] ?: return Result(durability, 0.0, false, true)
+        return when (val op = next(part, durability, alreadyTreated, maxHeal, healSpeed, healRate, removeDebuff)) {
+            is Operation.Repair -> {
+                val restored = part.heal(op.amount)
+                Result((durability - restored * healRate).coerceAtLeast(0.0), restored, restored > 0)
+            }
+            is Operation.Remove -> {
+                part.effects.remove(op.type)
+                if (op.type == MAJOR_BLEED) body.applyEffect(part.id, WOUND, durationMs = 240_000)
+                Result((durability - op.cost).coerceAtLeast(0.0), 0.0, true)
+            }
+            null -> Result(durability, 0.0, false, part.destroyed || part.effects.keys.any { it in removeDebuff })
         }
-        var budget = minOf(healSpeed, (maxHeal - alreadyTreated).coerceAtLeast(0.0)).coerceAtLeast(0.0)
-        var treated = 0.0
-        fun take(missing: Double): Double {
-            val amount = minOf(missing.coerceAtLeast(0.0), budget,
-                if (healRate > 0) dur / healRate else Double.MAX_VALUE)
-            dur = (dur - amount * healRate).coerceAtLeast(0.0)
-            budget -= amount
-            treated += amount
-            if (amount > 0) changed = true
-            return amount
-        }
-        if (part != null) part.heal(take(part.maxToughness - part.toughness))
-        val hp = if (healHealth && hpLeast >= 0 && body.toughnessPercentage > hpLeast &&
-            (part == null || part.percentage >= 1)) take(hpMissing) else 0.0
-        return Result(dur, treated, hp, changed)
     }
 }

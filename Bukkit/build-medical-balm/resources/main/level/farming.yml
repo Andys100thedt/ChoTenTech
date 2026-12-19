@@ -1,0 +1,21 @@
+farming:
+  display:
+    raw: "Farming"
+    default: "<#8FD4A6>耕种</#8FD4A6>"
+    legacy: "&a耕种"
+  level:
+    min: 0
+    start: 0
+    max: 100
+    display:
+      0:
+        default: "<#A9B4C3>Lv.%level%</#A9B4C3>"
+    exp:
+      0:
+        type: calculator
+        value: "%level% * 10 + 50"
+  gui:
+    material: "WHEAT"
+  agents:
+    onUpgrade:
+      js: |

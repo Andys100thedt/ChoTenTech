@@ -1,0 +1,80 @@
+QianXia:
+  name: "<#DFBD7C>千夏"
+  items:
+    # Lv.1 - 带货零食
+    sprite:
+      id: sertraline:sprite
+      buy: money:135
+      sell: money:54
+    kola:
+      id: sertraline:kola
+      buy: money:260
+      sell: money:104
+    ice_tea:
+      id: sertraline:ice_tea
+      buy: money:150
+      sell: money:60
+    twofacesoda:
+      id: sertraline:twofacesoda
+      buy: money:260
+      sell: money:104
+    rose:
+      id: sertraline:rose
+      buy: money:250
+      sell: money:100
+    soda:
+      id: sertraline:soda
+      buy: money:50
+      sell: money:20
+    # Lv.1 - 食材收购
+    wheat:
+      id: sertraline:wheat
+      sell: money:44
+    sugar_cane:
+      id: sertraline:sugar_cane
+      sell: money:46
+    cocoa_beans:
+      id: sertraline:cocoa_beans
+      sell: money:48
+    apple:
+      id: sertraline:apple
+      sell: money:46
+    berry:
+      id: sertraline:berry
+      sell: money:12
+    # Lv.2 - 物资
+    iron_ingot:
+      id: sertraline:iron_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:60
+    mre:
+      id: sertraline:mre
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:320
+    onefirst_medkit:
+      id: sertraline:onefirst_medkit
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:1500
+    # Lv.3 - 解锁商品
+    object_100:
+      id: sertraline:object_100
+      requirements:
+        - mode: quest
+          value: DontLaughChallenge1
+          display: "需要完成任务「不许笑挑战 I」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:3000

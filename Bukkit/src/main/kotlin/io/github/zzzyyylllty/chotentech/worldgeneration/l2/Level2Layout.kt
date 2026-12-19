@@ -2,15 +2,22 @@ package io.github.zzzyyylllty.chotentech.worldgeneration.l2
 
 import java.lang.Math.floorDiv
 import java.lang.Math.floorMod
-import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
-internal enum class Level2Region(val ceiling: Int) {
-    PIPE(4), DUST(4), INDUSTRIAL(6), CLAY(5),
+internal enum class Level2Region {
+    PIPE, DUST, INDUSTRIAL, CLAY;
+
+    val theme: Level2Theme get() = when (this) {
+        PIPE -> Level2Theme.HEAVY
+        DUST -> Level2Theme.BRICK
+        INDUSTRIAL -> Level2Theme.ELECTRIC
+        CLAY -> Level2Theme.LIGHT
+    }
 }
 
-internal enum class Level2Space { SOLID, CORRIDOR, DOORWAY, ROOM, RAILWAY, STAIRWELL, CAVE }
+internal enum class Level2Space { SOLID, CORRIDOR, DOORWAY, ROOM, HALL, SERVICE, RAILWAY, STAIRWELL, CAVE }
 
 internal enum class Level2RoomUse { EMPTY, STORAGE, WORKSHOP, OFFICE, UTILITY }
 
@@ -22,21 +29,28 @@ internal data class Level2Column(
     val cave: Level2CaveLayout.Cell? = null,
 )
 
-internal data class Level2Stairwell(val anchorX: Int, val anchorZ: Int, val style: Int)
+internal data class Level2RoomPosition(
+    val x: Int, val z: Int, val width: Int, val depth: Int, val spec: Level2RoomSpec, val turns: Int,
+)
 
-/** A column in an irregular pile; variants select the components, not the footprint. */
-internal data class Level2MachinePart(val height: Int, val facing: Int, val variant: Int)
+/** Local coordinates run left to right and from the entrance to the equipment wall. */
+internal data class Level2ServicePosition(
+    val across: Int, val inward: Int, val width: Int, val depth: Int, val side: Level2Side,
+)
 
 /** All coordinates are world blocks. A chunk and its neighbours sample the same layout. */
-internal class Level2Layout(private val seed: Long) {
+internal class Level2Layout(private val seed: Long, private val deck: Int = 0) {
     private val rooms = HashMap<Pair<Int, Int>, Room?>()
+    private val halls = HashMap<Pair<Int, Int>, Hall?>()
+    private val serviceRooms = HashMap<Pair<Int, Int>, List<ServiceRoom>>()
     private val stairs = HashMap<Pair<Int, Int>, Level2Stairwell?>()
-    private val piles = HashMap<Triple<Int, Int, Int>, Map<Pair<Int, Int>, Level2MachinePart>>()
+    private val verticalThemes = HashMap<Pair<Int, Int>, Level2Theme>()
+    private val horizontalThemes = HashMap<Pair<Int, Int>, Level2Theme>()
 
     private val caves = Level2CaveLayout(this)
 
     fun column(x: Int, z: Int): Level2Column {
-        if (x in HIGHWAY_OFFSETS || z in HIGHWAY_OFFSETS) {
+        if (x in Level2Railway.OFFSETS || z in Level2Railway.OFFSETS) {
             return Level2Column(Level2Space.RAILWAY, Level2Region.INDUSTRIAL, 7)
         }
 
@@ -46,25 +60,34 @@ internal class Level2Layout(private val seed: Long) {
             else Level2Column(Level2Space.CAVE, Level2Region.CLAY, cave.roof, cave = cave)
         }
         val region = regionAt(x, z)
-        val ceiling = region.ceiling
-        stairwellNear(x, z, STAIRWELL_RADIUS + 1)?.let { stairwell ->
-            val distance = maxOf(abs(x - stairwell.anchorX), abs(z - stairwell.anchorZ))
-            return if (distance <= STAIRWELL_RADIUS) Level2Column(Level2Space.STAIRWELL, region, 9)
-            else Level2Column(Level2Space.CORRIDOR, region, ceiling)
-        }
+        val ceiling = region.theme.roof
+        if (stairwellAt(x, z) != null) return Level2Column(Level2Space.STAIRWELL, region, 9)
         if (corridor(x, z)) return Level2Column(Level2Space.CORRIDOR, region, ceiling)
 
         val cellX = floorDiv(x - JUNCTION, GRID_SIZE)
         val cellZ = floorDiv(z - JUNCTION, GRID_SIZE)
         val localX = floorMod(x - JUNCTION, GRID_SIZE)
         val localZ = floorMod(z - JUNCTION, GRID_SIZE)
-        val room = roomAt(cellX, cellZ)
-        return when {
-            room == null -> Level2Column(Level2Space.SOLID, region, ceiling)
-            room.doorway.contains(localX, localZ) -> Level2Column(Level2Space.DOORWAY, region, 4)
-            room.main.contains(localX, localZ) -> Level2Column(Level2Space.ROOM, region, ceiling + 1, room.use)
-            else -> Level2Column(Level2Space.SOLID, region, ceiling)
+        val hall = hallAt(cellX, cellZ)
+        if (hall != null) {
+            if (hall.main.contains(localX, localZ)) return Level2Column(Level2Space.HALL, hall.region, hall.roof)
+            if (hall.entries.any { it.contains(localX, localZ) }) {
+                return Level2Column(Level2Space.DOORWAY, hall.region, hall.region.theme.roof)
+            }
         }
+        val room = roomAt(cellX, cellZ)
+        if (room != null) {
+            if (room.doorway.contains(localX, localZ)) {
+                return Level2Column(Level2Space.DOORWAY, room.region, room.region.theme.roof)
+            }
+            if (room.main.contains(localX, localZ)) {
+                return Level2Column(Level2Space.ROOM, room.region, room.region.theme.roof, room.spec.use)
+            }
+        }
+        val service = servicesAt(cellX, cellZ).firstOrNull { it.main.contains(localX, localZ) || it.entry.contains(localX, localZ) }
+            ?: return Level2Column(Level2Space.SOLID, region, ceiling)
+        val space = if (service.main.contains(localX, localZ)) Level2Space.SERVICE else Level2Space.DOORWAY
+        return Level2Column(space, service.region, service.region.theme.roof)
     }
 
     fun isCaveDomain(x: Int, z: Int): Boolean = caves.contains(x, z)
@@ -74,44 +97,41 @@ internal class Level2Layout(private val seed: Long) {
         val cellZ = nearestJunction(z)
         val dx = x - anchor(cellX)
         val dz = z - anchor(cellZ)
-        if (abs(dx) <= 1 && abs(dz) <= 1) return true
+        if (dx in 0..1 && dz in 0..1) return true
         val west = if (dx < 0) cellX - 1 else cellX
         val north = if (dz < 0) cellZ - 1 else cellZ
-        return (abs(dz) <= MAX_CORRIDOR_RADIUS && edge(west, cellZ, vertical = false) &&
-            inCorridor(dz, west, cellZ, vertical = false)) ||
-            (abs(dx) <= MAX_CORRIDOR_RADIUS && edge(cellX, north, vertical = true) &&
-                inCorridor(dx, cellX, north, vertical = true))
+        return (dz in -1..2 && dx in -1..2 && regionAt(anchor(cellX), anchor(cellZ)).theme == Level2Theme.BRICK) ||
+            (dz in -1..2 && anchor(cellZ) !in Level2Railway.OFFSETS && edge(west, cellZ, vertical = false) &&
+                dz in edgeTheme(west, cellZ, vertical = false).lanes) ||
+            (dx in -1..2 && anchor(cellX) !in Level2Railway.OFFSETS && edge(cellX, north, vertical = true) &&
+                dx in edgeTheme(cellX, north, vertical = true).lanes)
     }
 
-    private fun inCorridor(offset: Int, x: Int, z: Int, vertical: Boolean): Boolean {
-        return when (pick(x, z, if (vertical) 10 else 11, 3)) {
-            0 -> offset in -1..1
-            1 -> offset in -1..2
-            else -> offset in -2..2
+    fun corridorTheme(x: Int, z: Int, vertical: Boolean): Level2Theme =
+        if (vertical) edgeTheme(nearestJunction(x), floorDiv(z - JUNCTION, GRID_SIZE), vertical = true)
+        else edgeTheme(floorDiv(x - JUNCTION, GRID_SIZE), nearestJunction(z), vertical = false)
+
+    private fun edgeTheme(x: Int, z: Int, vertical: Boolean): Level2Theme {
+        val cache = if (vertical) verticalThemes else horizontalThemes
+        return cache.getOrPut(x to z) {
+            regionAt(anchor(x) + if (vertical) 0 else GRID_SIZE / 2,
+                anchor(z) + if (vertical) GRID_SIZE / 2 else 0).theme
         }
     }
 
     // Every junction has a route decreasing its distance to the origin. Other edges make loops.
     private fun edge(x: Int, z: Int, vertical: Boolean): Boolean {
-        // Force crossings into the central highway from both sides in every grid row/column.
-        if (if (vertical) x == 0 || z == -1 else z == 0 || x == -1) return true
-        if (unit(x, z, if (vertical) 21 else 22) < 0.24) return true
-        return if (vertical) unit(x, if (z >= 0) z + 1 else z, 23) < 0.5
-        else unit(if (x >= 0) x + 1 else x, z, 23) >= 0.5
+        // Both platforms get an entrance on every perpendicular grid line.
+        if (if (vertical) x == 0 || z in -1..0 else z == 0 || x in -1..0) return true
+        if (unit(x, z, deckSalt(if (vertical) 21 else 22)) < 0.54) return true
+        return if (vertical) unit(x, if (z >= 0) z + 1 else z, deckSalt(23)) < 0.5
+        else unit(if (x >= 0) x + 1 else x, z, deckSalt(23)) >= 0.5
     }
 
-    fun stairwellAt(x: Int, z: Int): Level2Stairwell? = stairwellNear(x, z, STAIRWELL_RADIUS)
-
-    fun stairwellEntryAt(x: Int, z: Int): Level2Stairwell? {
-        val stairwell = stairwellNear(x, z, STAIRWELL_RADIUS + 1) ?: return null
-        val offset = (x - stairwell.anchorX) to (z - stairwell.anchorZ)
-        return stairwell.takeIf { STAIRWELL_ENTRIES.any { entry -> rotate(entry, it.style) == offset } }
-    }
-
-    private fun stairwellNear(x: Int, z: Int, radius: Int): Level2Stairwell? {
+    fun stairwellAt(x: Int, z: Int): Level2Stairwell? {
         val cellX = nearestJunction(x)
         val cellZ = nearestJunction(z)
-        if (abs(x - anchor(cellX)) > radius || abs(z - anchor(cellZ)) > radius) return null
+        if (!Level2Stairwell.contains(x - anchor(cellX), z - anchor(cellZ))) return null
         return stairwellAnchor(cellX, cellZ)
     }
 
@@ -122,33 +142,15 @@ internal class Level2Layout(private val seed: Long) {
     }
 
     private fun createStairwell(cellX: Int, cellZ: Int): Level2Stairwell? {
-        // At node 0 the outer ring would touch the highway, including an offset entrance.
+        // At node 0 the railway occupies the junction.
         if (cellX == 0 || cellZ == 0 || unit(cellX, cellZ, 90) >= 0.17) return null
-        val validStyles = (0..2).filter { style ->
-            STAIRWELL_ENTRIES.all { entry ->
-                val (dx, dz) = rotate(entry, style)
-                when {
-                    dx == -STAIRWELL_RADIUS - 1 -> edge(cellX - 1, cellZ, vertical = false)
-                    dx == STAIRWELL_RADIUS + 1 -> edge(cellX, cellZ, vertical = false)
-                    dz < 0 -> edge(cellX, cellZ - 1, vertical = true)
-                    else -> edge(cellX, cellZ, vertical = true)
-                }
-            }
-        }
-        if (validStyles.isEmpty()) return null
         val ax = anchor(cellX)
         val az = anchor(cellZ)
         val ring = 12
         for (dx in -ring..ring) for (dz in -ring..ring) {
             if (caves.contains(ax + dx, az + dz)) return null
         }
-        return Level2Stairwell(ax, az, validStyles[pick(cellX, cellZ, 91, validStyles.size)])
-    }
-
-    private fun rotate(point: Pair<Int, Int>, turns: Int): Pair<Int, Int> = when (turns) {
-        0 -> point
-        1 -> -point.second to point.first
-        else -> -point.first to -point.second
+        return Level2Stairwell(ax, az, pick(cellX, cellZ, 91, 4))
     }
 
     private fun roomAt(x: Int, z: Int): Room? {
@@ -158,92 +160,218 @@ internal class Level2Layout(private val seed: Long) {
     }
 
     private fun createRoom(x: Int, z: Int): Room? {
-        val random = Random(hash(x, z, 30))
-        if (random.nextInt(100) >= 68) return null
-        val sides = buildList {
-            if (edge(x, z, vertical = true)) add(Side.WEST)
-            if (x != -1 && edge(x + 1, z, vertical = true)) add(Side.EAST)
-            if (edge(x, z, vertical = false)) add(Side.NORTH)
-            if (z != -1 && edge(x, z + 1, vertical = false)) add(Side.SOUTH)
-        }
+        if (hallAt(x, z) != null) return null
+        val random = Random(hash(x, z, deckSalt(30)))
+        if (random.nextInt(100) >= 90) return null
+        val region = regionAt(anchor(x) + GRID_SIZE / 2, anchor(z) + GRID_SIZE / 2)
+        val spec = Level2Reference.rooms[region.theme]?.random(random) ?: return null
+        val sides = roomSides(x, z)
         if (sides.isEmpty()) return null
 
         val exit = sides.random(random)
-        val width = random.nextInt(MIN_ROOM_SIZE, MAX_ROOM_SIZE + 1)
-        val depth = random.nextInt(MIN_ROOM_SIZE, MAX_ROOM_SIZE + 1)
-        val westLimit = MAX_CORRIDOR_RADIUS + 2
-        val northLimit = westLimit
-        val eastLimit = if (x == -1) HIGHWAY_OFFSETS.first - 1 - anchor(x) else GRID_SIZE - MAX_CORRIDOR_RADIUS - 1
-        val southLimit = if (z == -1) HIGHWAY_OFFSETS.first - 1 - anchor(z) else GRID_SIZE - MAX_CORRIDOR_RADIUS - 1
+        val turns = (exit.ordinal - spec.side.ordinal).mod(4)
+        val width = if (turns % 2 == 0) spec.width else spec.depth
+        val depth = if (turns % 2 == 0) spec.depth else spec.width
+        val inset = 5 // Leave backing outside the sample.
+        val eastLimit = roomLimit(x, inset)
+        val southLimit = roomLimit(z, inset)
+        if (width + inset > eastLimit || depth + inset > southLimit) return null
         val gap = random.nextInt(0, 3)
-        // At least six blocks from each junction along the access corridor, clear of the stair ring.
+        fun position(limit: Int, size: Int) = random.nextInt(inset, limit - size + 1)
         val left = when (exit) {
-            Side.WEST -> (westLimit + gap).coerceAtMost(eastLimit - width)
-            Side.EAST -> eastLimit - gap - width
-            else -> random.nextInt(6, minOf(eastLimit, GRID_SIZE - 6) - width + 1)
+            Level2Side.WEST -> (inset + gap).coerceAtMost(eastLimit - width)
+            Level2Side.EAST -> (eastLimit - gap - width).coerceAtLeast(inset)
+            else -> position(eastLimit, width)
         }
         val top = when (exit) {
-            Side.NORTH -> (northLimit + gap).coerceAtMost(southLimit - depth)
-            Side.SOUTH -> southLimit - gap - depth
-            else -> random.nextInt(6, minOf(southLimit, GRID_SIZE - 6) - depth + 1)
+            Level2Side.NORTH -> (inset + gap).coerceAtMost(southLimit - depth)
+            Level2Side.SOUTH -> (southLimit - gap - depth).coerceAtLeast(inset)
+            else -> position(southLimit, depth)
         }
         val main = Rect(left, top, left + width, top + depth)
-        val midX = left + width / 2
-        val midZ = top + depth / 2
-        val doorway = when (exit) {
-            Side.WEST -> Rect(0, midZ - 1, main.left, midZ + 2)
-            Side.EAST -> Rect(main.right, midZ - 1, GRID_SIZE, midZ + 2)
-            Side.NORTH -> Rect(midX - 1, 0, midX + 2, main.top)
-            Side.SOUTH -> Rect(midX - 1, main.bottom, midX + 2, GRID_SIZE)
-        }
-        // Keep the whole room and its only doorway outside cave domains.
-        for (rect in listOf(main, doorway)) {
-            for (dx in rect.left until rect.right) for (dz in rect.top until rect.bottom) {
-                if (caves.contains(anchor(x) + dx, anchor(z) + dz)) return null
+        val opening = spec.entry.map { along ->
+            when (spec.side) {
+                Level2Side.NORTH -> spec.rotate(along, 0, turns)
+                Level2Side.EAST -> spec.rotate(spec.width - 1, along, turns)
+                Level2Side.SOUTH -> spec.rotate(along, spec.depth - 1, turns)
+                Level2Side.WEST -> spec.rotate(0, along, turns)
             }
         }
-        val use = when (pick(x, z, 31, 100)) {
-            in 0..20 -> Level2RoomUse.EMPTY
-            in 21..40 -> Level2RoomUse.STORAGE
-            in 41..73 -> Level2RoomUse.WORKSHOP
-            in 74..86 -> Level2RoomUse.OFFICE
-            else -> Level2RoomUse.UTILITY
+        val x1 = left + opening.minOf { it.first }
+        val x2 = left + opening.maxOf { it.first } + 1
+        val z1 = top + opening.minOf { it.second }
+        val z2 = top + opening.maxOf { it.second } + 1
+        val doorway = when (exit) {
+            Level2Side.WEST -> Rect(0, z1, main.left, z2)
+            Level2Side.EAST -> Rect(main.right, z1, GRID_SIZE, z2)
+            Level2Side.NORTH -> Rect(x1, 0, x2, main.top)
+            Level2Side.SOUTH -> Rect(x1, main.bottom, x2, GRID_SIZE)
         }
-        return Room(main, doorway, use)
+        if (intersectsVerticalSpace(x, z, main) || intersectsVerticalSpace(x, z, doorway)) return null
+        return Room(main, doorway, spec, turns, region)
     }
 
-    /** Keeps two clear blocks around the furniture area, including every room entrance. */
-    fun furnishingAt(x: Int, z: Int): Boolean = roomAt(floorDiv(x - JUNCTION, GRID_SIZE), floorDiv(z - JUNCTION, GRID_SIZE))
-        ?.main?.inset(2)?.contains(floorMod(x - JUNCTION, GRID_SIZE), floorMod(z - JUNCTION, GRID_SIZE)) == true
-
-    fun machineAt(x: Int, z: Int, level: Int): Level2MachinePart? {
-        val cellX = floorDiv(x - JUNCTION, GRID_SIZE)
-        val cellZ = floorDiv(z - JUNCTION, GRID_SIZE)
-        val room = roomAt(cellX, cellZ) ?: return null
-        if (room.use != Level2RoomUse.WORKSHOP && room.use != Level2RoomUse.UTILITY) return null
-        val parts = piles.getOrPut(Triple(cellX, cellZ, level)) { machinePile(room, cellX, cellZ, level) }
-        return parts[floorMod(x - JUNCTION, GRID_SIZE) to floorMod(z - JUNCTION, GRID_SIZE)]
+    private fun hallAt(x: Int, z: Int): Hall? {
+        val key = x to z
+        if (key !in halls) halls[key] = createHall(x, z)
+        return halls[key]
     }
 
-    private fun machinePile(room: Room, cellX: Int, cellZ: Int, level: Int): Map<Pair<Int, Int>, Level2MachinePart> {
-        val random = Random(hash(cellX, cellZ, 100 + level))
-        if (room.use == Level2RoomUse.UTILITY && random.nextBoolean()) return emptyMap()
-        val interior = room.main.inset(2)
-        // The entire pile grows within a randomly located 3×3 patch inside the clear ring.
-        val left = random.nextInt(interior.left, interior.right - 2)
-        val top = random.nextInt(interior.top, interior.bottom - 2)
-        val parts = mutableMapOf<Pair<Int, Int>, Level2MachinePart>()
-        val around = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
-        var candidates = listOf(left + 1 to top + 1)
-        repeat(random.nextInt(3, 7)) {
-            val position = candidates.random(random)
-            val height = if (parts.isEmpty()) 3 else random.nextInt(1, 4)
-            parts[position] = Level2MachinePart(height, random.nextInt(4), random.nextInt(6))
-            candidates = parts.keys.flatMap { (px, pz) ->
-                around.map { (dx, dz) -> px + dx to pz + dz }
-            }.distinct().filter { (px, pz) -> px in left..left + 2 && pz in top..top + 2 && (px to pz) !in parts }
+    private fun createHall(x: Int, z: Int): Hall? {
+        val random = Random(hash(x, z, deckSalt(41)))
+        val region = regionAt(anchor(x) + GRID_SIZE / 2, anchor(z) + GRID_SIZE / 2)
+        val brick = region.theme == Level2Theme.BRICK
+        if (random.nextInt(100) >= if (brick) 78 else 37) return null
+        val large = random.nextInt(100) < if (brick) 73 else 45
+        val width = if (large) random.nextInt(18, 23) else random.nextInt(13, 17)
+        val depth = if (large) random.nextInt(16, 21) else random.nextInt(12, 16)
+        val exits = roomSides(x, z).shuffled(random)
+        val inset = 5
+        val xPositions = (inset..roomLimit(x, inset) - width).shuffled(random).take(4)
+        val zPositions = (inset..roomLimit(z, inset) - depth).shuffled(random).take(4)
+        for (left in xPositions) for (top in zPositions) {
+            val main = Rect(left, top, left + width, top + depth)
+            if (intersectsVerticalSpace(x, z, main)) continue
+            val lanes = if (brick) 4 else 2
+            val entries = exits.map { it to hallEntry(main, it, lanes, reversed(it)) }
+                .filterNot { (_, entry) -> intersectsVerticalSpace(x, z, entry) }
+            val (side, primary) = entries.firstOrNull() ?: continue
+            val opposite = Level2Side.entries[(side.ordinal + 2).mod(4)]
+            val secondary = if (opposite in exits) hallEntry(main, opposite, lanes, reversed(side))
+                .takeUnless { intersectsVerticalSpace(x, z, it) } else null
+            val roof = region.theme.roof + if (large) 3 else 2
+            return Hall(main, listOfNotNull(primary, secondary), side, region, roof)
         }
-        return parts
+        return null
+    }
+
+    private fun reversed(side: Level2Side) = side == Level2Side.SOUTH || side == Level2Side.WEST
+
+    private fun hallEntry(main: Rect, side: Level2Side, lanes: Int, reverse: Boolean): Rect {
+        val bias = if (reverse) 1 else 0
+        val x = (main.left + main.right - lanes + bias) / 2
+        val z = (main.top + main.bottom - lanes + bias) / 2
+        return when (side) {
+            Level2Side.NORTH -> Rect(x, 0, x + lanes, main.top)
+            Level2Side.EAST -> Rect(main.right, z, GRID_SIZE, z + lanes)
+            Level2Side.SOUTH -> Rect(x, main.bottom, x + lanes, GRID_SIZE)
+            Level2Side.WEST -> Rect(0, z, main.left, z + lanes)
+        }
+    }
+
+    private fun roomSides(x: Int, z: Int): List<Level2Side> = buildList {
+        if (edge(x, z, vertical = true)) add(Level2Side.WEST)
+        if (x != -1 && edge(x + 1, z, vertical = true)) add(Level2Side.EAST)
+        if (edge(x, z, vertical = false)) add(Level2Side.NORTH)
+        if (z != -1 && edge(x, z + 1, vertical = false)) add(Level2Side.SOUTH)
+    }
+
+    private fun roomLimit(cell: Int, inset: Int): Int =
+        if (cell == -1) Level2Railway.OFFSETS.first - 1 - anchor(cell) else GRID_SIZE - inset
+
+    private fun intersectsVerticalSpace(x: Int, z: Int, rect: Rect): Boolean {
+        // Check the nearest point of the rectangle to each of the surrounding junctions.
+        for (dx in 0..1) for (dz in 0..1) {
+            val junctionX = dx * GRID_SIZE
+            val junctionZ = dz * GRID_SIZE
+            val relativeX = junctionX.coerceIn(rect.left, rect.right - 1) - junctionX
+            val relativeZ = junctionZ.coerceIn(rect.top, rect.bottom - 1) - junctionZ
+            if (Level2Stairwell.contains(relativeX, relativeZ) && stairwellAnchor(x + dx, z + dz) != null) return true
+        }
+        for (dx in rect.left until rect.right) for (dz in rect.top until rect.bottom) {
+            if (caves.contains(anchor(x) + dx, anchor(z) + dz)) return true
+        }
+        return false
+    }
+
+    private fun servicesAt(x: Int, z: Int): List<ServiceRoom> =
+        serviceRooms.getOrPut(x to z) { createServiceRooms(x, z) }
+
+    private fun createServiceRooms(x: Int, z: Int): List<ServiceRoom> {
+        val sides = roomSides(x, z)
+        if (sides.isEmpty()) return emptyList()
+        val random = Random(hash(x, z, deckSalt(36)))
+        val region = regionAt(anchor(x) + GRID_SIZE / 2, anchor(z) + GRID_SIZE / 2)
+        val occupied = mutableListOf<Rect>()
+        roomAt(x, z)?.let { occupied.addAll(listOf(it.main, it.doorway)) }
+        hallAt(x, z)?.let { occupied.add(it.main); occupied.addAll(it.entries) }
+        val eastLimit = roomLimit(x, 4)
+        val southLimit = roomLimit(z, 4)
+
+        return buildList {
+            for ((width, depth) in listOf(7 to 6, 7 to 5, 4 to 2)) {
+                val bay = depth == 2
+                val inset = if (bay) 3 else 5
+                val offsets = (6..GRID_SIZE - 6 - width).shuffled(random)
+                val sideOrder = sides.shuffled(random)
+                val selected = sideOrder.firstNotNullOfOrNull { side ->
+                    offsets.firstNotNullOfOrNull offset@{ along ->
+                        val end = along + width
+                        val entryMargin = (width - 2) / 2
+                        val crossing = along + when (side) {
+                            Level2Side.NORTH, Level2Side.EAST -> entryMargin
+                            Level2Side.SOUTH, Level2Side.WEST -> width - 2 - entryMargin
+                        }
+                        val main = when (side) {
+                            Level2Side.NORTH -> Rect(along, inset, end, inset + depth)
+                            Level2Side.WEST -> Rect(inset, along, inset + depth, end)
+                            Level2Side.SOUTH -> Rect(along, GRID_SIZE - inset - depth, end, GRID_SIZE - inset)
+                            Level2Side.EAST -> Rect(GRID_SIZE - inset - depth, along, GRID_SIZE - inset, end)
+                        }
+                        if (main.right > (if (side == Level2Side.EAST && bay) GRID_SIZE - inset else eastLimit) ||
+                            main.bottom > (if (side == Level2Side.SOUTH && bay) GRID_SIZE - inset else southLimit)
+                        ) return@offset null
+                        val entry = when (side) {
+                            Level2Side.NORTH -> Rect(crossing, 0, crossing + 2, main.top)
+                            Level2Side.WEST -> Rect(0, crossing, main.left, crossing + 2)
+                            Level2Side.SOUTH -> Rect(crossing, main.bottom, crossing + 2, GRID_SIZE)
+                            Level2Side.EAST -> Rect(main.right, crossing, GRID_SIZE, crossing + 2)
+                        }
+                        if (occupied.any { it.touches(main) || it.touches(entry) } ||
+                            intersectsVerticalSpace(x, z, main) || intersectsVerticalSpace(x, z, entry)
+                        ) return@offset null
+                        ServiceRoom(main, entry, side, region)
+                    }
+                } ?: continue
+                add(selected)
+                occupied.addAll(listOf(selected.main, selected.entry))
+            }
+        }
+    }
+
+    fun servicePosition(x: Int, z: Int): Level2ServicePosition? {
+        val lx = floorMod(x - JUNCTION, GRID_SIZE)
+        val lz = floorMod(z - JUNCTION, GRID_SIZE)
+        val service = servicesAt(floorDiv(x - JUNCTION, GRID_SIZE), floorDiv(z - JUNCTION, GRID_SIZE))
+            .firstOrNull { it.main.contains(lx, lz) } ?: return null
+        return interiorPosition(service.main, service.side, lx, lz)
+    }
+
+    fun hallPosition(x: Int, z: Int): Level2ServicePosition? {
+        val hall = hallAt(floorDiv(x - JUNCTION, GRID_SIZE), floorDiv(z - JUNCTION, GRID_SIZE)) ?: return null
+        val lx = floorMod(x - JUNCTION, GRID_SIZE)
+        val lz = floorMod(z - JUNCTION, GRID_SIZE)
+        return if (hall.main.contains(lx, lz)) interiorPosition(hall.main, hall.side, lx, lz) else null
+    }
+
+    private fun interiorPosition(main: Rect, side: Level2Side, lx: Int, lz: Int): Level2ServicePosition {
+        val width = main.right - main.left
+        val depth = main.bottom - main.top
+        return when (side) {
+            Level2Side.NORTH -> Level2ServicePosition(lx - main.left, lz - main.top, width, depth, side)
+            Level2Side.EAST -> Level2ServicePosition(lz - main.top, main.right - 1 - lx, depth, width, side)
+            Level2Side.SOUTH -> Level2ServicePosition(main.right - 1 - lx, main.bottom - 1 - lz, width, depth, side)
+            Level2Side.WEST -> Level2ServicePosition(main.bottom - 1 - lz, lx - main.left, depth, width, side)
+        }
+    }
+
+    /** Coordinates relative to the interior, so a whole furnishing can span chunks. */
+    fun roomPosition(x: Int, z: Int): Level2RoomPosition? {
+        val room = roomAt(floorDiv(x - JUNCTION, GRID_SIZE), floorDiv(z - JUNCTION, GRID_SIZE)) ?: return null
+        val dx = floorMod(x - JUNCTION, GRID_SIZE) - room.main.left
+        val dz = floorMod(z - JUNCTION, GRID_SIZE) - room.main.top
+        if (dx !in 0 until room.main.right - room.main.left || dz !in 0 until room.main.bottom - room.main.top) return null
+        return Level2RoomPosition(dx, dz, room.main.right - room.main.left, room.main.bottom - room.main.top, room.spec, room.turns)
     }
 
     /** A warped region boundary, never a per-column random blend of two palettes. */
@@ -266,8 +394,12 @@ internal class Level2Layout(private val seed: Long) {
         return region
     }
 
-    fun wallPatch(x: Int, z: Int, level: Int, materialCount: Int): Int =
-        pick(floorDiv(x + 3, WALL_PATCH_SIZE), floorDiv(z + 5, WALL_PATCH_SIZE), 42 + level, materialCount)
+    /** Sample neighbouring finishes in coherent patches, independently of the space's geometry. */
+    fun surfaceTheme(x: Int, z: Int): Level2Theme {
+        val dx = (14 * (noise(x, z, 7, 468) - 0.5) + 4 * (unit(x, z, 469) - 0.5)).roundToInt()
+        val dz = (14 * (noise(x, z, 7, 470) - 0.5) + 4 * (unit(x, z, 471) - 0.5)).roundToInt()
+        return regionAt(x + dx, z + dz).theme
+    }
 
     fun noise(x: Int, z: Int, span: Int, salt: Int): Double {
         val gx = floorDiv(x, span)
@@ -282,6 +414,8 @@ internal class Level2Layout(private val seed: Long) {
     }
 
     fun pick(x: Int, z: Int, salt: Int, bound: Int): Int = ((hash(x, z, salt) ushr 1) % bound).toInt()
+
+    internal fun deckSalt(salt: Int) = salt + deck * 512
 
     private fun unit(x: Int, z: Int, salt: Int): Double = (hash(x, z, salt) ushr 11) / 9007199254740992.0
 
@@ -300,21 +434,17 @@ internal class Level2Layout(private val seed: Long) {
 
     private data class Rect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         fun contains(x: Int, z: Int): Boolean = x in left until right && z in top until bottom
-        fun inset(blocks: Int): Rect = Rect(left + blocks, top + blocks, right - blocks, bottom - blocks)
+        // Exclusive upper bounds, with touching edges also reserved for a dividing wall.
+        fun touches(other: Rect): Boolean = left <= other.right && right >= other.left &&
+            top <= other.bottom && bottom >= other.top
     }
-    private enum class Side { WEST, EAST, NORTH, SOUTH }
-    private data class Room(val main: Rect, val doorway: Rect, val use: Level2RoomUse)
+    private data class Room(val main: Rect, val doorway: Rect, val spec: Level2RoomSpec, val turns: Int, val region: Level2Region)
+    private data class Hall(val main: Rect, val entries: List<Rect>, val side: Level2Side, val region: Level2Region, val roof: Int)
+    private data class ServiceRoom(val main: Rect, val entry: Rect, val side: Level2Side, val region: Level2Region)
 
     companion object {
         const val GRID_SIZE = 32
         const val JUNCTION = 8
-        val HIGHWAY_OFFSETS = -5..4
-        const val MIN_ROOM_SIZE = 7
-        const val MAX_ROOM_SIZE = 12
-        const val STAIRWELL_RADIUS = 3
-        private const val MAX_CORRIDOR_RADIUS = 2
         private const val REGION_SIZE = 96
-        private const val WALL_PATCH_SIZE = 7
-        private val STAIRWELL_ENTRIES = listOf(-4 to 0, 4 to -2, -1 to 4)
     }
 }

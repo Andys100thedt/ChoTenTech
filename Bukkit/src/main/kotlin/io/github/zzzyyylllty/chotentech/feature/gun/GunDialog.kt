@@ -252,8 +252,8 @@ private object GunDialogImpl {
             " <#6E7A8C>(${GunMenu.heatPercent(gun, state.heat)}%)"
         lines += "<#A9B4C3>耐久 <#F2F5FA>${GunText.num(state.durability)}" +
             "<#6E7A8C>/</#6E7A8C><#F2F5FA>${GunText.num(AddonManager.effectiveAttributes(gun, held).durability)}" +
-            (if (state.durability <= 0.0) " <#E08A98>（损坏）" else "")
-        lines += "<#A9B4C3>故障 <#F2F5FA>${GunMenu.jamText(state.jam)}"
+            (if (state.durability <= 0.0) " <#E08A98>（报废）" else "")
+        lines += "<#A9B4C3>故障 <#F2F5FA>${GunMenu.jamText(state)}"
         lines += "<#A9B4C3>射击模式 <#F2F5FA>${GunMaintenance.fireModeName(gun, state.fireMode)}" +
             " <#6E7A8C>(${gun.modes.joinToString(" / ").ifEmpty { "SEMI" }})"
         lines += "<#A9B4C3>已装配件 <#F2F5FA>${GunMenu.addonsText(player, held)}"

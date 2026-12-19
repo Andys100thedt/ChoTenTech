@@ -1,0 +1,62 @@
+Sylvia:
+  name: "<#DFBD7C>西尔维亚"
+  queue: 8
+  recipes:
+    examination_paper:
+      id: sertraline:examination_paper
+      buy:
+        - sertraline:paper:3
+        - money:140
+      time: 40
+    simple_watch:
+      id: sertraline:simple_watch
+      buy:
+        - sertraline:pcb:1
+        - sertraline:copper_wire:1
+        - sertraline:iron_ingot:1
+        - money:30
+      time: 85
+    radio:
+      id: sertraline:radio
+      buy:
+        - sertraline:pcb:2
+        - sertraline:copper_wire:2
+        - money:130
+      time: 140
+    advanced_wifi_sender:
+      id: sertraline:advanced_wifi_sender
+      buy:
+        - sertraline:pcb:1
+        - sertraline:copper_wire:2
+        - money:80
+      time: 120
+    sound_card:
+      id: sertraline:sound_card
+      buy:
+        - sertraline:pcb:1
+        - sertraline:copper_wire:2
+        - money:560
+      time: 130
+    record_player:
+      id: sertraline:record_player
+      buy:
+        - sertraline:pcb:1
+        - sertraline:motor:1
+        - sertraline:copper_wire:1
+        - money:600
+      time: 150
+    3d_vision_glasses:
+      id: sertraline:3d_vision_glasses
+      buy:
+        - sertraline:pcb:1
+        - sertraline:copper_wire:2
+        - money:460
+      time: 160
+    wifi:
+      id: sertraline:wifi
+      buy:
+        - sertraline:advanced_wifi_sender:1
+        - sertraline:pcb:1
+        - sertraline:copper_wire:2
+        - money:1600
+      time: 200

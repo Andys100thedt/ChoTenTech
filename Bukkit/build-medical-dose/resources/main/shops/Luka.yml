@@ -1,0 +1,160 @@
+Luka:
+  name: "<#DFBD7C>卢卡"
+  items:
+    # Lv.1 - 零食
+    chocolate:
+      id: sertraline:chocolate
+      buy: money:130
+      sell: money:52
+    cracker:
+      id: sertraline:cracker
+      buy: money:50
+      sell: money:20
+    popcorn:
+      id: sertraline:popcorn
+      buy: money:125
+      sell: money:50
+    muffin:
+      id: sertraline:muffin
+      buy: money:130
+      sell: money:52
+    oreo:
+      id: sertraline:oreo
+      buy: money:130
+      sell: money:52
+    pie:
+      id: sertraline:pie
+      buy: money:135
+      sell: money:54
+    potato_chips:
+      id: sertraline:potato_chips
+      buy: money:125
+      sell: money:50
+    # Lv.1 - 旧物收购
+    paper:
+      id: sertraline:paper
+      sell: money:16
+    tape:
+      id: sertraline:tape
+      sell: money:16
+    battery:
+      id: sertraline:battery
+      sell: money:192
+    nail:
+      id: sertraline:nail
+      sell: money:12
+    # Lv.2 - 饮料
+    cola:
+      id: sertraline:cola
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:135
+    sprite:
+      id: sertraline:sprite
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:135
+    kola:
+      id: sertraline:kola
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:260
+    twofacesoda:
+      id: sertraline:twofacesoda
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:260
+    rose:
+      id: sertraline:rose
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:250
+    max_noodles:
+      id: sertraline:max_noodles
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:280
+    # Lv.3 - 珍稀糖果
+    candy_almond_mints:
+      id: sertraline:candy_almond_mints
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:1600
+    candy_biting_bullets:
+      id: sertraline:candy_biting_bullets
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:1600
+    candy_guns:
+      id: sertraline:candy_guns
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:1650
+    candy_brainiacs:
+      id: sertraline:candy_brainiacs
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:1700
+    candy_silver_tongues:
+      id: sertraline:candy_silver_tongues
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:1700
+    candy_hazardous_waste:
+      id: sertraline:candy_hazardous_waste
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:1800
+    # Lv.3 - 解锁商品
+    candy_stanleys:
+      id: sertraline:candy_stanleys
+      requirements:
+        - mode: quest
+          value: ClawMachinePower
+          display: "需要完成任务「爪机力量」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:2000

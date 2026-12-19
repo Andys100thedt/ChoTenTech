@@ -2,9 +2,14 @@ package io.github.zzzyyylllty.chotentech.worldgeneration
 
 import io.github.zzzyyylllty.chotentech.worldgeneration.l1.corridors.AquilaParkingGarage
 import io.github.zzzyyylllty.chotentech.worldgeneration.l1.corridors.AquilaStairwellPlan
+import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2CaveLayout
 import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2Layout
+import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2Machines
+import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2Reference
 import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2Space
+import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2Stairwell
 import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2Terrain
+import io.github.zzzyyylllty.chotentech.worldgeneration.l2.Level2Theme
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.Server
@@ -14,11 +19,11 @@ import org.bukkit.block.data.Directional
 import org.bukkit.block.data.Lightable
 import org.bukkit.block.data.MultipleFacing
 import org.bukkit.block.data.Orientable
-import org.bukkit.block.data.Rail
 import org.bukkit.block.data.type.Lantern
 import org.bukkit.block.data.type.Wall
 import org.bukkit.block.data.type.Speleothem
 import org.bukkit.block.data.type.Stairs
+import org.bukkit.block.structure.StructureRotation
 import org.bukkit.generator.ChunkGenerator.ChunkData
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -51,7 +56,7 @@ class StairwellGenerationTest {
             assertTrue(walkable.containsAll(exits), "Blocked deck exit in Aquila rotation $style")
             assertTrue(walkable.containsAll(steps)) { "Blocked steps in Aquila rotation $style: ${steps - walkable}" }
             for (exit in exits) {
-                val reached = reachable(exit, walkable, chunk)
+                val reached = reachable(exit, walkable, chunk::edgeHeight)
                 assertTrue(reached.containsAll(exits)) { "Exits unreachable from $exit in rotation $style: ${exits - reached}" }
                 assertTrue(reached.containsAll(steps)) { "Steps unreachable from $exit in rotation $style: ${steps - reached}" }
             }
@@ -59,175 +64,164 @@ class StairwellGenerationTest {
     }
 
     @Test
-    fun `Level 2 stairs link all three corridor exits without jumps or blocked treads`() = withBlockData {
-        val layout = Level2Layout(42)
+    fun `the circular Level 2 stair links every open corridor on three independent decks`() = withBlockData {
+        val layouts = Array(Level2Terrain.LEVEL_COUNT) { Level2Layout(42, it) }
         val anchors = buildList {
-            for (x in -12..12) for (z in -12..12) layout.stairwellAnchor(x, z)?.let(::add)
+            for (x in -12..12) for (z in -12..12) layouts[0].stairwellAnchor(x, z)?.let(::add)
         }.distinctBy { it.style }
-        assertEquals(setOf(0, 1, 2), anchors.map { it.style }.toSet())
+        assertEquals(setOf(0, 1, 2, 3), anchors.map { it.style }.toSet())
         for (anchor in anchors) {
-            val chunk = RecordingChunk()
-            val baseX = Math.floorMod(anchor.anchorX, 16)
-            val baseZ = Math.floorMod(anchor.anchorZ, 16)
-            for (y in listOf(0, 14, 28)) {
-                chunk.data.setRegion(0, y, 0, 16, y + 1, 16, Material.STONE)
+            val chunks = mutableMapOf<Pair<Int, Int>, RecordingChunk>()
+            fun chunk(cell: Cell): RecordingChunk {
+                val key = Math.floorDiv(cell.x, 16) to Math.floorDiv(cell.z, 16)
+                return chunks.getOrPut(key) { RecordingChunk().also { Level2Terrain(key.first, key.second, 42).generate(it.data) } }
             }
-            Level2Terrain(Math.floorDiv(anchor.anchorX, 16), Math.floorDiv(anchor.anchorZ, 16), 42)
-                .applyStairwells(chunk.data)
-
-            fun at(dx: Int, y: Int, dz: Int): Cell {
-                var x = dx
-                var z = dz
-                repeat(anchor.style) {
-                    val oldX = x
-                    x = -z
-                    z = oldX
-                }
-                return Cell(baseX + x, y, baseZ + z)
-            }
-
-            val corridor = listOf(at(-4, 0, 0), at(4, 14, -2), at(-1, 28, 4))
-            val doors = listOf(at(-3, 0, 0), at(3, 14, -2), at(-1, 28, 3))
+            fun local(cell: Cell) = Cell(cell.x.mod(16), cell.y, cell.z.mod(16))
+            fun type(cell: Cell) = chunk(cell).type(local(cell))
+            fun walkable(cell: Cell) = chunk(cell).walkable(local(cell))
+            fun at(dx: Int, y: Int, dz: Int) = Cell(anchor.anchorX + dx, y, anchor.anchorZ + dz)
+            val radius = Level2Stairwell.RADIUS
             val interior = buildList {
-                for (x in -2..2) for (z in -2..2) for (y in 0..28) add(at(x, y, z))
+                for (dx in -radius..radius) for (dz in -radius..radius) {
+                    if (!Level2Stairwell.contains(dx, dz)) continue
+                    for (y in 0..28) add(at(dx, y, dz))
+                }
             }
-            val treads = interior.filter { chunk.type(it) in stairMaterials }
-            assertEquals(28, treads.size)
-            assertTrue(treads.all(chunk::walkable), "Rail or support in a tread's headroom for rotation ${anchor.style}")
-            assertTrue((doors + corridor).all(chunk::walkable), "Blocked doorway for rotation ${anchor.style}")
-            val walkable = interior.filterTo(mutableSetOf(), chunk::walkable) + doors + corridor
-            for (start in corridor) {
-                val reached = reachable(start, walkable, chunk)
-                assertTrue(reached.containsAll(corridor), "Disconnected Level 2 corridors for rotation ${anchor.style}")
-                assertTrue(reached.containsAll(treads), "Unreachable Level 2 treads for rotation ${anchor.style}")
+            val treads = interior.filter { type(it) in setOf(Material.STONE_BRICK_STAIRS, Material.POLISHED_DEEPSLATE_STAIRS) }
+            assertEquals(56, treads.size)
+            assertTrue(treads.all(::walkable), "Blocked treads in rotation ${anchor.style}")
+            assertEquals(Material.AIR, type(at(0, 14, 0)))
+            assertEquals(Material.AIR, type(at(0, 28, 0)))
+            assertTrue(interior.any { type(it) == Material.IRON_BARS })
+            for ((deck, layout) in layouts.withIndex()) {
+                val floor = deck * Level2Terrain.LEVEL_SPACING
+                val ring = buildSet {
+                    for (dx in -radius..radius) for (dz in -radius..radius) {
+                        if (dx * dx + dz * dz >= 36 && Level2Stairwell.contains(dx, dz)) {
+                            val cell = at(dx, floor + 1, dz)
+                            if (type(cell) == Material.IRON_BARS) add(cell)
+                        }
+                    }
+                }
+                val ends = ring.filter { cell -> directions.count { cell.move(it) in ring } == 1 }
+                assertEquals(2, ends.size, "Only the entrance to the flight should open the guard ring")
+                val seen = mutableSetOf(ends.first())
+                val queue = ArrayDeque(seen)
+                while (queue.isNotEmpty()) {
+                    val cell = queue.removeFirst()
+                    for (face in directions) {
+                        val next = cell.move(face)
+                        if (next in ring && seen.add(next)) queue.addLast(next)
+                    }
+                }
+                assertEquals(ring, seen)
+                for (dx in -radius - 1..radius + 1) for (dz in -radius - 1..radius + 1) {
+                    val wall = at(dx, floor + 1, dz)
+                    if (layout.column(wall.x, wall.z).space == Level2Space.SOLID && directions.any {
+                            Level2Stairwell.contains(dx + it.modX, dz + it.modZ)
+                        }) {
+                        for (dy in 0..9) assertEquals(Material.DEEPSLATE_TILES, type(wall.copy(y = wall.y + dy)))
+                    }
+                }
             }
-            assertEquals(Material.IRON_BARS, chunk.type(at(-2, 29, 2)))
-            assertEquals(Material.IRON_BARS, chunk.type(at(-1, 29, 1)))
+            val exits = layouts.flatMapIndexed { deck, layout ->
+                val floor = deck * Level2Terrain.LEVEL_SPACING
+                directions.flatMap { face ->
+                    (0..1).mapNotNull { lane ->
+                        val dx = face.modX * (radius + 1) + if (face.modZ != 0) lane else 0
+                        val dz = face.modZ * (radius + 1) + if (face.modX != 0) lane else 0
+                        val exit = at(dx, floor, dz)
+                        exit.takeIf { layout.column(exit.x, exit.z).space == Level2Space.CORRIDOR }
+                    }
+                }.also {
+                    assertTrue(it.isNotEmpty(), "No approach on deck $deck")
+                    assertTrue(it.all(::walkable), "Blocked approach on deck $deck")
+                }
+            }
+            // The outer lane can turn one block before entering the circular edge.
+            val rim = exits.map { exit ->
+                val toward = when {
+                    exit.x > anchor.anchorX + radius -> BlockFace.WEST
+                    exit.x < anchor.anchorX - radius -> BlockFace.EAST
+                    exit.z > anchor.anchorZ + radius -> BlockFace.NORTH
+                    else -> BlockFace.SOUTH
+                }
+                exit.move(toward)
+            }
+            val walkable = interior.filterTo(mutableSetOf(), ::walkable) + exits + rim.filter(::walkable)
+            for (exit in exits) {
+                val reached = reachable(exit, walkable) { cell, face -> chunk(cell).edgeHeight(local(cell), face) }
+                assertTrue(reached.containsAll(exits)) { "Open approaches disconnected from $exit with style ${anchor.style}: ${exits - reached}" }
+                assertTrue(reached.containsAll(treads)) { "Unreachable treads from $exit in style ${anchor.style}: ${treads - reached}" }
+            }
         }
     }
 
-    @Test
-    fun `Level 2 landing corner guards close diagonal falls in every rotation`() = withBlockData {
-        val layout = Level2Layout(42)
-        val anchors = buildList {
-            for (x in -12..12) for (z in -12..12) layout.stairwellAnchor(x, z)?.let(::add)
-        }.distinctBy { it.style }
-        assertEquals(setOf(0, 1, 2), anchors.map { it.style }.toSet())
-        for (anchor in anchors) {
-            val chunk = RecordingChunk()
-            Level2Terrain(Math.floorDiv(anchor.anchorX, 16), Math.floorDiv(anchor.anchorZ, 16), 42)
-                .generate(chunk.data)
-            fun at(dx: Int, y: Int, dz: Int): Cell {
-                var rx = dx
-                var rz = dz
-                repeat(anchor.style) { val oldX = rx; rx = -rz; rz = oldX }
-                return Cell(anchor.anchorX.mod(16) + rx, y, anchor.anchorZ.mod(16) + rz)
-            }
-            val landing = at(-1, 28, 2)
-            assertEquals(Material.MUD_BRICKS, chunk.type(landing))
-            val corner = at(-2, 29, 1)
-            assertEquals(Material.IRON_BARS, chunk.type(corner), "Open diagonal drop in style ${anchor.style}")
-            // A center post alone still leaves a gap: arms must join both side guards.
-            for ((dx, dz) in listOf(1 to 0, 0 to 1)) {
-                val side = at(-2 + dx, 29, 1 + dz)
-                val face = directions.single { it.modX == side.x - corner.x && it.modZ == side.z - corner.z }
-                assertTrue(chunk.bars(corner)!!.hasFace(face), "Missing corner arm in style ${anchor.style}")
-                assertTrue(chunk.bars(side)!!.hasFace(face.oppositeFace), "Missing reciprocal arm in style ${anchor.style}")
-            }
-            // The lower landing must remain usable beneath the new corner guard.
-            assertTrue(chunk.walkable(at(-2, 23, 1)))
-        }
-    }
 
     @Test
-    fun `Level 2 tracks sit below the road surface and keep their shape at chunk boundaries`() = withBlockData {
+    fun `Level 2 railway has four block platforms and continuous level crossings`() = withBlockData {
         val chunks = mutableMapOf<Pair<Int, Int>, RecordingChunk>()
         fun chunkAt(x: Int, z: Int): RecordingChunk {
             val key = Math.floorDiv(x, 16) to Math.floorDiv(z, 16)
             return chunks.getOrPut(key) { RecordingChunk().also { Level2Terrain(key.first, key.second, 42).generate(it.data) } }
         }
-        fun local(x: Int, y: Int, z: Int) = Cell(x.mod(16), y, z.mod(16))
-        for (along in listOf(-17, -16, -3, 3, 15, 16)) for (offset in listOf(-3, 3)) {
-            for ((x, z) in listOf(offset to along, along to offset)) {
-                val chunk = chunkAt(x, z)
-                for (floor in listOf(0, 14, 28)) {
-                    val rail = local(x, floor, z)
-                    assertEquals(Material.RAIL, chunk.type(rail))
-                    assertEquals(Level2Terrain.trackShape(x, z), chunk.railShape(rail))
-                    assertTrue(chunk.type(rail.copy(y = floor - 1)) in setOf(
-                        Material.COBBLED_DEEPSLATE, Material.SPRUCE_PLANKS, Material.DARK_OAK_PLANKS,
-                    ))
-                    assertEquals(Material.AIR, chunk.type(rail.copy(y = floor + 1)))
-                    val (roadX, roadZ) = if (x == offset) 0 to z else x to 0
-                    assertTrue(chunkAt(roadX, roadZ).walkable(local(roadX, floor, roadZ)))
+        fun type(x: Int, y: Int, z: Int): Material = chunkAt(x, z).type(Cell(x.mod(16), y, z.mod(16)))
+        fun state(x: Int, y: Int, z: Int) = chunkAt(x, z).state(Cell(x.mod(16), y, z.mod(16)))
+
+        for (deck in listOf(0, 14, 28)) {
+            // Both directions and both signs cross chunk seams while retaining the same section.
+            for (along in listOf(-18, -17, -16, 15, 16, 18)) for (across in -10..9) {
+                for ((x, z) in listOf(across to along, along to across)) {
+                    assertEquals(Material.AIR, type(x, deck + 1, z))
+                    assertEquals(Material.AIR, type(x, deck + 2, z))
+                    if (across in -6..5) {
+                        assertEquals(Material.AIR, type(x, deck, z))
+                        assertEquals(if (across in setOf(-5, -3, 2, 4)) Material.SMOOTH_STONE_SLAB else Material.AIR,
+                            type(x, deck - 1, z))
+                        if (along.mod(3) == 0) {
+                            val axis = if (x == across) "x" else "z"
+                            assertEquals("stripped_spruce_log[axis=$axis]", state(x, deck - 2, z))
+                        }
+                    } else {
+                        assertTrue(type(x, deck, z) in setOf(Material.SMOOTH_STONE, Material.POLISHED_ANDESITE, Material.YELLOW_TERRACOTTA))
+                    }
                 }
-                assertEquals(Material.BEDROCK, chunk.type(local(x, WORLD_FLOOR_BEDROCK_Y, z)))
             }
+
+            val start = -9 to -24
+            val reached = mutableSetOf(start)
+            val queue = ArrayDeque(reached)
+            while (queue.isNotEmpty()) {
+                val (x, z) = queue.removeFirst()
+                for (face in directions) {
+                    val nx = x + face.modX
+                    val nz = z + face.modZ
+                    if (nx !in -25..25 || nz !in -25..25 || nx to nz in reached) continue
+                    if (type(nx, deck, nz) !in setOf(Material.SMOOTH_STONE, Material.POLISHED_ANDESITE,
+                            Material.YELLOW_TERRACOTTA, Material.SMOOTH_STONE_SLAB)) continue
+                    if (type(nx, deck + 1, nz) != Material.AIR || type(nx, deck + 2, nz) != Material.AIR) continue
+                    reached += nx to nz
+                    queue.addLast(nx to nz)
+                }
+            }
+            for (side in listOf(-9, 8)) for (arm in listOf(-24, 24)) {
+                assertTrue(side to arm in reached)
+                assertTrue(arm to side in reached)
+            }
+            assertEquals("smooth_stone_slab[type=top]", state(-8, deck, 4))
+            assertEquals("smooth_stone_slab[type=bottom]", state(-8, deck - 1, 4))
+            assertEquals("stone_stairs[facing=west,half=bottom,shape=straight]", state(-6, deck - 1, 32))
+            assertEquals("smooth_stone_slab[type=bottom]", state(-7, deck, 32))
         }
     }
 
-    @Test
-    fun `Level 2 walls and machine piles match the world layout without blocking passages`() = withBlockData {
-        val layout = Level2Layout(42)
-        // x = -17/-16 and z = -17/-16 are inside wall-patch cells, not on their boundaries.
-        val chunks = mutableMapOf<Pair<Int, Int>, RecordingChunk>()
-        for (cx in -2..2) for (cz in -2..2) {
-            chunks[cx to cz] = RecordingChunk().also { Level2Terrain(cx, cz, 42).generate(it.data) }
-        }
-        fun type(x: Int, y: Int, z: Int): Material = chunks.getValue(Math.floorDiv(x, 16) to Math.floorDiv(z, 16))
-            .type(Cell(x.mod(16), y, z.mod(16)))
-        var wallSeamPairs = 0
-        var machineColumns = 0
-        for (x in -32..47) for (z in -32..47) {
-            val column = layout.column(x, z)
-            for (level in 0 until Level2Terrain.LEVEL_COUNT) {
-                val y = level * Level2Terrain.LEVEL_SPACING
-                when (column.space) {
-                    Level2Space.SOLID -> {
-                        val wall = type(x, y + 2, z)
-                        for (dy in 3..6) assertEquals(wall, type(x, y + dy, z))
-                        val neighbour = when {
-                            x == -17 -> (x + 1) to z
-                            z == -17 -> x to (z + 1)
-                            else -> null
-                        }
-                        if (neighbour != null) {
-                            val (nx, nz) = neighbour
-                            val other = layout.column(nx, nz)
-                            if (other.space == Level2Space.SOLID && other.region == column.region) {
-                                assertEquals(wall, type(nx, y + 2, nz))
-                                wallSeamPairs++
-                            }
-                        }
-                    }
-                    Level2Space.CORRIDOR, Level2Space.DOORWAY -> {
-                        assertEquals(Material.AIR, type(x, y + 1, z), "Blocked passage at ($x, $y, $z)")
-                        assertEquals(Material.AIR, type(x, y + 2, z), "Blocked passage at ($x, $y, $z)")
-                    }
-                    Level2Space.ROOM -> {
-                        val part = layout.machineAt(x, z, level)
-                        if (part != null) {
-                            machineColumns++
-                            for (dy in 1..part.height) assertTrue(type(x, y + dy, z) != Material.AIR)
-                        } else if (!layout.furnishingAt(x, z)) {
-                            assertEquals(Material.AIR, type(x, y + 1, z))
-                            assertEquals(Material.AIR, type(x, y + 2, z))
-                        }
-                    }
-                    else -> Unit
-                }
-            }
-        }
-        assertTrue(wallSeamPairs > 0)
-        assertTrue(machineColumns > 0)
-    }
 
     @Test
-    fun `cave blocks preserve half block ramps supports and three floor clearance`() = withBlockData {
-        val layout = Level2Layout(42)
+    fun `earthy cave surfaces preserve half block ramps and three floor clearance`() = withBlockData {
+        val layouts = Array(Level2Terrain.LEVEL_COUNT) { Level2Layout(42, it) }
         val cave = (-256..255).asSequence().flatMap { x ->
             (-256..255).asSequence().map { z -> x to z }
-        }.first { (x, z) -> layout.column(x, z).cave != null }
+        }.first { (x, z) -> layouts[0].column(x, z).cave != null }
         val tileX = Math.floorDiv(cave.first, 128) * 128
         val tileZ = Math.floorDiv(cave.second, 128) * 128
         val chunks = mutableMapOf<Pair<Int, Int>, RecordingChunk>()
@@ -237,97 +231,213 @@ class StairwellGenerationTest {
         }
         var slabs = 0
         var columns = 0
-        for (x in tileX until tileX + 128) for (z in tileZ until tileZ + 128) {
-            val c = layout.column(x, z).cave ?: continue
-            val chunk = at(x, z)
-            columns++
-            for (level in 0..2) {
+        val earth = setOf(Material.COARSE_DIRT, Material.DIRT, Material.PACKED_MUD, Material.MUD_BRICKS,
+            Material.TERRACOTTA, Material.BROWN_TERRACOTTA)
+        val masonry = setOf(Material.ANDESITE, Material.POLISHED_ANDESITE)
+        val layers = mutableSetOf<Material>()
+        var blended = 0
+        for (level in layouts.indices) {
+            for (x in tileX until tileX + 128) for (z in tileZ until tileZ + 128) {
+                val c = layouts[level].column(x, z).cave ?: continue
+                val chunk = at(x, z)
+                columns++
                 val base = level * 14
                 val top = base + (c.rise + 1) / 2
                 for (y in base..top) assertTrue(chunk.type(Cell(x.mod(16), y, z.mod(16))) != Material.AIR)
                 val surface = chunk.type(Cell(x.mod(16), top, z.mod(16)))
-                if (c.rise % 2 != 0) { assertEquals(Material.STONE_SLAB, surface); slabs++ }
-                else assertTrue(surface in setOf(Material.STONE, Material.PACKED_MUD))
+                val atMouth = c.mouthDistance < Level2CaveLayout.MOUTH_BLEND_LENGTH
+                if (c.rise % 2 != 0) { assertEquals(Material.MUD_BRICK_SLAB, surface); slabs++ }
+                else assertTrue(surface in earth || (atMouth && surface in masonry))
+                if (surface in masonry) blended++
+                layers += surface
                 for (dy in 1..3) assertEquals(Material.AIR, chunk.type(Cell(x.mod(16), top + dy, z.mod(16))))
-                assertTrue(chunk.type(Cell(x.mod(16), base + c.roof, z.mod(16))) != Material.AIR)
+                val roof = chunk.type(Cell(x.mod(16), base + c.roof, z.mod(16)))
+                assertTrue(roof in earth || roof == Material.ROOTED_DIRT || (atMouth && roof in masonry))
+                layers += roof
+                assertEquals(Material.BEDROCK, chunk.type(Cell(x.mod(16), WORLD_FLOOR_BEDROCK_Y, z.mod(16))))
             }
-            assertEquals(Material.BEDROCK, chunk.type(Cell(x.mod(16), WORLD_FLOOR_BEDROCK_Y, z.mod(16))))
         }
         assertTrue(columns > 100 && slabs > 0)
+        assertTrue(blended > 0, "Expected masonry to fade into the terrain at the cave entrances")
+        assertTrue(layers.containsAll(setOf(Material.DIRT, Material.TERRACOTTA, Material.MUD_BRICKS, Material.ROOTED_DIRT)))
     }
 
     @Test
-    fun `Wall pipes connect reciprocally across chunks and material piles leave room paths clear`() = withBlockData {
-        val layout = Level2Layout(42)
+    fun `Level 2 room modules preserve the source around added machines across chunk seams`() = withBlockData {
         val chunks = mutableMapOf<Pair<Int, Int>, RecordingChunk>()
-        fun at(x: Int, z: Int): RecordingChunk {
-            val key = Math.floorDiv(x, 16) to Math.floorDiv(z, 16)
-            return chunks.getOrPut(key) { RecordingChunk().also { Level2Terrain(key.first, key.second, 42).generate(it.data) } }
-        }
-        val seamAxes = mutableSetOf<BlockFace>()
-        val pipeLevels = mutableSetOf<Int>()
-        val materials = mutableSetOf<Material>()
-        var industrialPipes = 0
-        // Scan actual blocks on every floor: corridor and highway roofs have different heights.
-        for (x in -48..47) for (z in -48..47) {
-            val chunk = at(x, z)
-            for (level in 0..2) for (dy in 1..11) {
-                val y = level * 14 + dy
-                val wall = chunk.wall(Cell(x.mod(16), y, z.mod(16))) ?: continue
-                pipeLevels.add(level)
-                materials.add(wall.material)
-                if (layout.column(x, z).space != Level2Space.RAILWAY) industrialPipes++
-                assertTrue(dy >= 3, "Pipe blocks walking headroom at ($x,$y,$z)")
-                for (face in directions) {
-                    val nx = x + face.modX
-                    val nz = z + face.modZ
-                    val other = at(nx, nz).wall(Cell(nx.mod(16), y, nz.mod(16)))
-                    assertEquals(other != null, wall.getHeight(face) != Wall.Height.NONE,
-                        "Pipe connection mismatch at ($x,$y,$z) toward $face")
-                    if (other != null) {
-                        assertTrue(other.getHeight(face.oppositeFace) != Wall.Height.NONE)
-                        if (Math.floorDiv(x, 16) != Math.floorDiv(nx, 16) || Math.floorDiv(z, 16) != Math.floorDiv(nz, 16)) {
-                            seamAxes.add(face)
-                        }
-                    }
+        val assets = mutableSetOf<String>()
+        val furnishedAssets = mutableSetOf<String>()
+        val rotations = mutableSetOf<Int>()
+        for (level in 0 until Level2Terrain.LEVEL_COUNT) {
+            val layout = Level2Layout(42, level)
+            for (x in -160..159) for (z in -160..159) {
+                val column = layout.column(x, z)
+                if (column.space != Level2Space.ROOM) continue
+                val position = checkNotNull(layout.roomPosition(x, z))
+                assets += position.spec.asset
+                rotations += position.turns
+                val key = Math.floorDiv(x, 16) to Math.floorDiv(z, 16)
+                val chunk = chunks.getOrPut(key) { RecordingChunk().also { Level2Terrain(key.first, key.second, 42).generate(it.data) } }
+                val source = Level2Reference.room(position)
+                assertTrue(source.none { "glass" in it })
+                val machine = Level2Machines.sampleRoom(position, column.region.theme)
+                machine?.let {
+                    assertTrue(it.blocks.indices.all { i -> source[i + 2] == "air" })
+                    furnishedAssets += position.spec.asset
+                }
+                val base = level * Level2Terrain.LEVEL_SPACING
+                for ((i, state) in source.withIndex()) {
+                    val block = machine?.blocks?.getOrNull(i - 2) ?: state
+                    val expected = Material.valueOf(block.substringBefore('[').uppercase())
+                    assertEquals(expected, chunk.type(Cell(x.mod(16), base + i - 1, z.mod(16))), "Sample cell ($x, $base, $z), layer $i")
                 }
             }
         }
-        assertEquals(directions.toSet(), seamAxes)
-        assertEquals(setOf(0, 1, 2), pipeLevels)
-        assertTrue(industrialPipes > 0)
-        assertEquals(wallMaterials, materials, "Every pipe material should appear in the sampled world")
-        val pileMaterials = mutableSetOf<Material>()
-        for (x in -80..79) for (z in -80..79) {
-            val c = layout.column(x, z)
-            if (c.space != Level2Space.ROOM) continue
-            for (level in 0..2) {
-                val chunk = at(x, z)
-                val base = level * 14
-                if (!layout.furnishingAt(x, z)) {
-                    assertEquals(Material.AIR, chunk.type(Cell(x.mod(16), base + 1, z.mod(16))))
-                    assertEquals(Material.AIR, chunk.type(Cell(x.mod(16), base + 2, z.mod(16))))
-                }
-                for (dy in 1..3) {
-                    val material = chunk.type(Cell(x.mod(16), base + dy, z.mod(16)))
-                    if (material in setOf(Material.SPRUCE_SLAB, Material.COBBLED_DEEPSLATE_SLAB)) pileMaterials.add(material)
-                }
-            }
-        }
-        assertEquals(setOf(Material.SPRUCE_SLAB, Material.COBBLED_DEEPSLATE_SLAB), pileMaterials)
+        assertEquals(Level2Reference.rooms.values.flatten().map { it.asset }.toSet(), assets)
+        assertEquals(assets, furnishedAssets)
+        assertEquals(setOf(0, 1, 2, 3), rotations)
     }
 
-    private fun reachable(start: Cell, walkable: Set<Cell>, chunk: RecordingChunk): Set<Cell> {
+    @Test
+    fun `new rooms and equipment recesses keep the front aisle clear in every theme`() = withBlockData {
+        val chunks = mutableMapOf<Pair<Int, Int>, RecordingChunk>()
+        val machineBlocks = setOf(Material.BLAST_FURNACE, Material.SMOKER, Material.OBSERVER, Material.DROPPER)
+        fun type(x: Int, y: Int, z: Int): Material {
+            val key = Math.floorDiv(x, 16) to Math.floorDiv(z, 16)
+            val chunk = chunks.getOrPut(key) { RecordingChunk().also { Level2Terrain(key.first, key.second, 42).generate(it.data) } }
+            return chunk.type(Cell(x.mod(16), y, z.mod(16)))
+        }
+        for (level in 0 until Level2Terrain.LEVEL_COUNT) {
+            val layout = Level2Layout(42, level)
+            val themes = mutableSetOf<Level2Theme>()
+            val recesses = mutableSetOf<Level2Theme>()
+            for (x in -192..191) for (z in -192..191) {
+                val column = layout.column(x, z)
+                if (column.space != Level2Space.SERVICE) continue
+                val position = checkNotNull(layout.servicePosition(x, z))
+                val found = if (position.depth == 2) recesses else themes
+                val theme = column.region.theme
+                if (theme in found || position.inward != 0 || position.across != position.width / 2 - 1) continue
+                val face = directions[position.side.ordinal]
+                val floor = level * Level2Terrain.LEVEL_SPACING
+                val doorX = x + face.modX
+                val doorZ = z + face.modZ
+                assertTrue(layout.column(doorX, doorZ).space in setOf(Level2Space.DOORWAY, Level2Space.CORRIDOR))
+                for (dy in 1..2) assertEquals(Material.AIR, type(doorX, floor + dy, doorZ))
+                for (inward in 0 until position.depth - 1) {
+                    for (dy in 1..2) assertEquals(Material.AIR, type(x - inward * face.modX, floor + dy, z - inward * face.modZ))
+                }
+                val back = position.depth - 1
+                // The two central positions of either bank include a working face.
+                val backX = x - back * face.modX
+                val backZ = z - back * face.modZ
+                assertTrue((0..1).any { type(backX - it * face.modZ, floor + 1, backZ + it * face.modX) in machineBlocks })
+                found += theme
+            }
+            assertEquals(Level2Theme.entries.toSet(), themes)
+            assertEquals(themes, recesses)
+        }
+    }
+
+    @Test
+    fun `brick halls generate a high ceiling and an open four block entrance`() = withBlockData {
+        val layout = Level2Layout(42)
+        val hall = (-160..159).asSequence().flatMap { x -> (-160..159).asSequence().map { z -> x to z } }
+            .first { (x, z) ->
+                val column = layout.column(x, z)
+                if (column.space != Level2Space.HALL || column.region.theme != Level2Theme.BRICK || column.ceiling != 9) {
+                    false
+                } else {
+                    val p = checkNotNull(layout.hallPosition(x, z))
+                    p.inward == 0 && p.across == (p.width - 4) / 2
+                }
+            }
+        val (x, z) = hall
+        val position = checkNotNull(layout.hallPosition(x, z))
+        assertTrue(minOf(position.width, position.depth) >= 16 && maxOf(position.width, position.depth) >= 18)
+        val chunks = mutableMapOf<Pair<Int, Int>, RecordingChunk>()
+        fun type(wx: Int, y: Int, wz: Int): Material {
+            val key = Math.floorDiv(wx, 16) to Math.floorDiv(wz, 16)
+            val chunk = chunks.getOrPut(key) { RecordingChunk().also { Level2Terrain(key.first, key.second, 42).generate(it.data) } }
+            return chunk.type(Cell(wx.mod(16), y, wz.mod(16)))
+        }
+        val face = directions[position.side.ordinal]
+        val aislePoints = (0..3).map { lane -> (x - lane * face.modZ) to (z + lane * face.modX) }
+        val doorwayPoints = aislePoints.map { (wx, wz) -> (wx + face.modX) to (wz + face.modZ) }
+        assertTrue(doorwayPoints.all { (wx, wz) -> layout.column(wx, wz).space == Level2Space.DOORWAY })
+        for ((wx, wz) in aislePoints) for (inward in 0 until position.depth) {
+            val px = wx - inward * face.modX
+            val pz = wz - inward * face.modZ
+            assertTrue((1..8).all { type(px, it, pz) == Material.AIR })
+            assertTrue(type(px, 9, pz) in setOf(Material.CYAN_TERRACOTTA, Material.GLOWSTONE, Material.DEEPSLATE_TILES))
+        }
+        // The old two rows of freestanding stone pillars now have open floor and headroom.
+        for (across in listOf(2, position.width - 3)) {
+            val side = across - position.across
+            val px = x - side * face.modZ - 3 * face.modX
+            val pz = z + side * face.modX - 3 * face.modZ
+            assertTrue((1..8).all { type(px, it, pz) == Material.AIR })
+        }
+        assertTrue(chunks.size > 1, "Expected the central aisle to cross a chunk seam")
+    }
+
+    @Test
+    fun `straight corridor profiles and mixed finishes continue across chunk seams`() = withBlockData {
+        val layout = Level2Layout(42)
+        val chunks = mutableMapOf<Pair<Int, Int>, RecordingChunk>()
+        val checked = mutableSetOf<Level2Theme>()
+        var blended = false
+        for (gridX in -8..8) for (gridZ in -8..8) {
+            val x = gridX * Level2Layout.GRID_SIZE + Level2Layout.JUNCTION
+            val start = gridZ * Level2Layout.GRID_SIZE + Level2Layout.JUNCTION
+            val theme = layout.corridorTheme(x, start + 16, vertical = true)
+            val span = (theme.lanes.first - theme.leftBacking)..(theme.lanes.last + 2)
+            // z is the last row of a chunk. Test that row and the first row of the next chunk.
+            val seam = start + 7
+            val mixed = (seam..seam + 1).any { z -> span.any { layout.surfaceTheme(x + it, z) != theme } }
+            if (theme in checked && (blended || !mixed)) continue
+            if (!(seam..seam + 1).all { z ->
+                    span.all { across ->
+                        val worldX = x + across
+                        val space = if (across in theme.lanes) Level2Space.CORRIDOR else Level2Space.SOLID
+                        layout.column(worldX, z).space == space && directions.all { face ->
+                            layout.column(worldX + face.modX, z + face.modZ).space in setOf(Level2Space.SOLID, Level2Space.CORRIDOR)
+                        }
+                    }
+                }) continue
+            for (z in seam..seam + 1) for (across in span) {
+                val worldX = x + across
+                val key = Math.floorDiv(worldX, 16) to Math.floorDiv(z, 16)
+                val chunk = chunks.getOrPut(key) { RecordingChunk().also { Level2Terrain(key.first, key.second, 42).generate(it.data) } }
+                val lane = theme.sourceLane(across)
+                val source = Level2Reference.corridor(theme, z, lane)
+                val expected = Level2Reference.corridorFinish(
+                    source, theme, layout.surfaceTheme(worldX, z), z, lane, core = across in theme.lanes,
+                )
+                if (expected != source) blended = true
+                assertEquals(expected, expected.indices.map { i -> chunk.state(Cell(worldX.mod(16), i - 1, z.mod(16))) },
+                    "$theme slice ($worldX, $z)")
+            }
+            checked += theme
+        }
+        assertEquals(Level2Theme.entries.toSet(), checked)
+        assertTrue(blended)
+    }
+
+
+    private fun reachable(
+        start: Cell, walkable: Set<Cell>, edgeHeight: (Cell, BlockFace) -> Int?,
+    ): Set<Cell> {
         val reached = mutableSetOf(start)
         val queue = ArrayDeque(listOf(start))
         while (queue.isNotEmpty()) {
             val cell = queue.removeFirst()
             for (face in directions) {
-                val from = chunk.edgeHeight(cell, face) ?: continue
+                val from = edgeHeight(cell, face) ?: continue
                 for (y in cell.y - 1..cell.y + 1) {
                     val next = cell.move(face).copy(y = y)
                     if (next !in walkable) continue
-                    val to = chunk.edgeHeight(next, face.oppositeFace) ?: continue
+                    val to = edgeHeight(next, face.oppositeFace) ?: continue
                     if (abs(from - to) <= 1 && reached.add(next)) queue.addLast(next)
                 }
             }
@@ -366,11 +476,8 @@ class StairwellGenerationTest {
             else -> Material.AIR
         }
 
-        fun bars(cell: Cell): MultipleFacing? = blocks[cell] as? MultipleFacing
-
-        fun wall(cell: Cell): Wall? = blocks[cell] as? Wall
-
-        fun railShape(cell: Cell): Rail.Shape? = (blocks[cell] as? Rail)?.shape
+        fun state(cell: Cell): String = (blocks[cell] as? BlockData)?.asString?.removePrefix("minecraft:")
+            ?: type(cell).name.lowercase()
 
         fun walkable(cell: Cell): Boolean =
             type(cell) !in setOf(Material.AIR, Material.IRON_BARS) &&
@@ -393,35 +500,35 @@ class StairwellGenerationTest {
         val previous = server.get(null)
         server.set(null, proxy(Server::class.java) { method, args ->
             check(method == "createBlockData")
-            val material = args.single() as Material
+            val value = args.single()
+            val serialized = value as? String
+            val material = if (serialized == null) value as Material else
+                Material.valueOf(serialized.substringAfter(':').substringBefore('[').uppercase())
             val type = when (material) {
                 in stairMaterials -> Stairs::class.java
-                Material.RAIL -> Rail::class.java
                 Material.LANTERN -> Lantern::class.java
                 Material.POINTED_DRIPSTONE -> Speleothem::class.java
-                Material.WAXED_WEATHERED_COPPER_BULB -> Lightable::class.java
-                Material.END_ROD, Material.BLAST_FURNACE -> Directional::class.java
+                Material.WAXED_WEATHERED_COPPER_BULB, Material.REDSTONE_LAMP -> Lightable::class.java
+                Material.END_ROD, Material.BLAST_FURNACE, Material.SMOKER, Material.LIGHTNING_ROD -> Directional::class.java
                 Material.POLISHED_BASALT, Material.WAXED_WEATHERED_COPPER_CHAIN -> Orientable::class.java
                 in wallMaterials -> Wall::class.java
                 else -> MultipleFacing::class.java
             }
-            var facing = BlockFace.NORTH
-            var shape = Rail.Shape.NORTH_SOUTH
+            var facing = directions.firstOrNull {
+                serialized?.contains("facing=${it.name.lowercase()}") == true
+            } ?: BlockFace.NORTH
+            var lit = serialized?.contains("lit=true") == true
             var up = true
             val heights = mutableMapOf<BlockFace, Wall.Height>()
             val faces = mutableSetOf<BlockFace>()
             proxy(type) { name, values ->
                 when (name) {
                     "getMaterial" -> material
+                    "getAsString" -> serialized
                     "getAllowedFaces" -> directions.toSet()
                     "getFacing" -> facing
-                    "getShape" -> shape
                     "setFacing" -> {
                         facing = values.single() as BlockFace
-                        null
-                    }
-                    "setShape" -> {
-                        (values.single() as? Rail.Shape)?.let { shape = it }
                         null
                     }
                     "setFace" -> {
@@ -431,7 +538,19 @@ class StairwellGenerationTest {
                     }
                     "hasFace" -> values.single() in faces
                     "getFaces" -> faces.toSet()
-                    "setHalf", "setHanging", "setVerticalDirection", "setLit", "setAxis" -> null
+                    "setLit" -> { lit = values.single() as Boolean; null }
+                    "isLit" -> lit
+                    "setShape", "setHalf", "setHanging", "setVerticalDirection", "setAxis" -> null
+                    "rotate" -> {
+                        val turns = when (values.single() as StructureRotation) {
+                            StructureRotation.NONE -> 0
+                            StructureRotation.CLOCKWISE_90 -> 1
+                            StructureRotation.CLOCKWISE_180 -> 2
+                            StructureRotation.COUNTERCLOCKWISE_90 -> 3
+                        }
+                        facing = directions[(directions.indexOf(facing) + turns).mod(4)]
+                        null
+                    }
                     "setUp" -> { up = values.single() as Boolean; null }
                     "isUp" -> up
                     "setHeight" -> { heights[values[0] as BlockFace] = values[1] as Wall.Height; null }

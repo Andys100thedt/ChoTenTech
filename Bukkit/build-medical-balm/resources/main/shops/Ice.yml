@@ -1,0 +1,106 @@
+Ice:
+  name: "<#DFBD7C>冰块"
+  items:
+    # Lv.1 - 基础食材收购
+    porkchop:
+      id: sertraline:porkchop
+      sell: money:52
+    beef:
+      id: sertraline:beef
+      sell: money:56
+    chicken:
+      id: sertraline:chicken
+      sell: money:50
+    brown_mushroom:
+      id: sertraline:brown_mushroom
+      sell: money:52
+    red_mushroom:
+      id: sertraline:red_mushroom
+      sell: money:52
+    potato:
+      id: sertraline:potato
+      sell: money:44
+    spider_leg:
+      id: sertraline:spider_leg
+      sell: money:16
+    berry:
+      id: sertraline:berry
+      sell: money:12
+    # Lv.1 - 烧烤
+    barbecue:
+      id: sertraline:barbecue
+      buy: money:320
+      sell: money:128
+    cooked_porkchop:
+      id: sertraline:cooked_porkchop
+      buy: money:160
+      sell: money:64
+    cooked_beef:
+      id: sertraline:cooked_beef
+      buy: money:170
+      sell: money:68
+    cooked_chicken:
+      id: sertraline:cooked_chicken
+      buy: money:160
+      sell: money:64
+    cooked_mutton:
+      id: sertraline:cooked_mutton
+      buy: money:165
+      sell: money:66
+    # Lv.2 - 特色烧烤
+    medium_rare_steak:
+      id: sertraline:medium_rare_steak
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:340
+    taco:
+      id: sertraline:taco
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    herring_can:
+      id: sertraline:herring_can
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    cooked_cactus:
+      id: sertraline:cooked_cactus
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:145
+    cooked_brown_mushroom:
+      id: sertraline:cooked_brown_mushroom
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:140
+    cooked_red_mushroom:
+      id: sertraline:cooked_red_mushroom
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:140
+    # Lv.3 - 解锁商品
+    brazilian_barbecue:
+      id: sertraline:brazilian_barbecue
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+        - mode: quest
+          value: OldIceBBQ
+          display: 需要完成任务「老冰烧烤」
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:360

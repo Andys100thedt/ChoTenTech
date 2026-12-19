@@ -12,9 +12,9 @@ import java.util.UUID
  * `sertraline_data.gun.*` 下（P0 已定死的数据契约）。
  *
  * 字段说明：
- * - [durability] 耐久（0 即损坏）
+ * - [durability] 耐久（0 即报废，不可排障 / 拉栓 / 恢复）
  * - [heat] 热量（0 ~ capacity）
- * - [jam] 故障标记（0=正常，非 0=卡壳，需要拉栓）
+ * - [jam] 故障标记（0=正常，非 0=故障，需按故障等级完成前置操作再拉栓）
  * - [chamber] 膛内待发弹数（0/1）
  * - [mag] 当前弹匣物品的 Sertraline ID（空串=无弹匣）
  * - [magAmmo] 弹匣内子弹 ID 列表，**末位**为下一发（后进先出）
@@ -44,6 +44,17 @@ data class GunState(
      * 之后离开水面、换手、交易、放进箱子再拿出来都还在，直到这把枪真的开过一枪。
      */
     val wetJam: Boolean = false,
+    /** 随枪械实例保存，避免切换道具时跳过开火后的冷却延迟。 */
+    val lastHeatShotAtMs: Long = 0L,
+    /** 完成排障或检视出普通卡壳后随枪械保存，直到拉栓结算。 */
+    val awaitingRepairBolt: Boolean = false,
+    /**
+     * 严重故障（[GunActionConstants.JAM_SEVERE]）已检视弹仓。
+     *
+     * 严重故障的固定处理顺序是「检视弹仓 → 排障 → 拉栓」：检视完成后置 true，
+     * 排障才被允许。拉栓结算后随 `jam` 一起清零；普通卡壳与无故障状态不使用该字段。
+     */
+    val severeInspected: Boolean = false,
 )
 
 /**
@@ -147,6 +158,14 @@ object GunInstance {
                 tag.putDeep("$ROOT.instanceId", UUID.randomUUID().toString())
                 changed = true
             }
+            if (missing("awaitingRepairBolt")) {
+                tag.putDeep("$ROOT.awaitingRepairBolt", 0)
+                changed = true
+            }
+            if (missing("severeInspected")) {
+                tag.putDeep("$ROOT.severeInspected", 0)
+                changed = true
+            }
             // 兼容旧数据：旧版本可能只保存 chamber=1，没有 chamberAmmoId —— 那时膛内那发是
             // **额外**的一发（弹匣容量 +1），弹种只能从弹匣末位「看出」来。
             // 所以这里只把弹匣末位的弹种抄进 chamberAmmoId，**不能**把它从 magAmmo 里删掉：
@@ -202,6 +221,9 @@ object GunInstance {
             } else null,
             instanceId = compound.str("instanceId", ""),
             wetJam = compound.int("wetJam", 0) == 1,
+            awaitingRepairBolt = compound.int("awaitingRepairBolt", 0) == 1,
+            severeInspected = compound.int("severeInspected", 0) == 1,
+            lastHeatShotAtMs = compound["lastHeatShotAtMs"]?.asLong() ?: 0L,
         )
     }
 
@@ -236,11 +258,15 @@ object GunInstance {
             chamber = if (chamberAmmoId != null) 1 else 0,
             chamberAmmoId = chamberAmmoId,
             instanceId = state.instanceId.ifEmpty { UUID.randomUUID().toString() },
+            // 检视标记只对严重故障有意义：普通卡壳 / 无故障时一律清掉，
+            // 避免旧标记在下一轮严重故障里「白送」一次排障资格。
+            severeInspected = state.severeInspected && state.jam >= GunActionConstants.JAM_SEVERE,
         )
         return try {
             val tag = item.getItemTag()
             tag.putDeep("$ROOT.durability", normalized.durability)
             tag.putDeep("$ROOT.heat", normalized.heat)
+            tag.putDeep("$ROOT.lastHeatShotAtMs", normalized.lastHeatShotAtMs)
             tag.putDeep("$ROOT.jam", normalized.jam)
             tag.putDeep("$ROOT.chamber", normalized.chamber)
             tag.putDeep("$ROOT.chamberAmmoId", normalized.chamberAmmoId ?: "")
@@ -250,6 +276,8 @@ object GunInstance {
             tag.putDeep("$ROOT.worn", normalized.worn)
             tag.putDeep("$ROOT.instanceId", normalized.instanceId)
             tag.putDeep("$ROOT.wetJam", if (normalized.wetJam) 1 else 0)
+            tag.putDeep("$ROOT.awaitingRepairBolt", if (normalized.awaitingRepairBolt) 1 else 0)
+            tag.putDeep("$ROOT.severeInspected", if (normalized.severeInspected) 1 else 0)
             tag.saveTo(item)
             val verified = read(item) == normalized
             if (!verified) devLog("[Gun] 枪械 NBT 回读校验失败")

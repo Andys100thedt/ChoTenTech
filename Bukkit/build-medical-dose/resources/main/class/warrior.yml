@@ -1,0 +1,15 @@
+WARRIOR:
+  display:
+    # %quetiapine_class_name%                    - warrior
+    # %quetiapine_class_registryname%            - WARRIOR
+    name: "Warrior"
+
+    # %quetiapine_class_displayname%             - <#EFDF8F>Warrior
+    # %quetiapine_class_displayname_asAmpersand% - &eWarrior
+    # %quetiapine_class_displayname_asSection%   - §eWarrior
+    displayname: "<#EFDF8F>Warrior"
+
+    custom:
+      # %quetiapine_class_display_tag% - WAR
+      tag: "WAR"
+  options:

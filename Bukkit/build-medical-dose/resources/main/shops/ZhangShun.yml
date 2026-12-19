@@ -1,0 +1,103 @@
+ZhangShun:
+  name: "<#DFBD7C>张顺"
+  items:
+    # Lv.1 - 旧物收购
+    paper:
+      id: sertraline:paper
+      sell: point:2
+    screw:
+      id: sertraline:screw
+      sell: point:1
+    battery:
+      id: sertraline:battery
+      sell: point:19
+    broken_disk:
+      id: sertraline:broken_disk
+      sell: point:2
+    dust:
+      id: sertraline:dust
+      sell: point:0
+    rag:
+      id: sertraline:rag
+      sell: point:2
+    plastic:
+      id: sertraline:plastic
+      sell: point:2
+    # Lv.2 - 通信设备
+    radio:
+      id: sertraline:radio
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: point:300
+    basic_wifi_sender:
+      id: sertraline:basic_wifi_sender
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:48
+    advanced_wifi_sender:
+      id: sertraline:advanced_wifi_sender
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:48
+    cpu:
+      id: sertraline:cpu
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:90
+    phone:
+      id: sertraline:phone
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:90
+    gold_ingot_medium:
+      id: sertraline:gold_ingot_medium
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:34
+    # Lv.3 - 高级设备
+    wifi:
+      id: sertraline:wifi
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: point:600
+    # Lv.3 - 解锁商品
+    advanced_ai_core:
+      id: sertraline:advanced_ai_core
+      requirements:
+        - mode: quest
+          value: Rocket
+          display: "需要完成任务「火箭」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: point:340
+    golden_necklace:
+      id: sertraline:golden_necklace
+      requirements:
+        - mode: quest
+          value: FlashGoldCharge
+          display: "需要完成任务「闪金冲锋」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: point:250

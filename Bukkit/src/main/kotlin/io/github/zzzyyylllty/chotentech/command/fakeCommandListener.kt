@@ -69,7 +69,7 @@ private data class FakePluginInstance(
 }
 
 private val leavesPlugins = listOf(
-    FakePluginInstance("HeartsOfIronIV","0.1.17.2", "A famous World War II simulation game!", listOf("Paradox Interactive CO."))
+    FakePluginInstance("OFNCentral","0.1.17.2", "OFN-Related server central plugin", listOf("ChoTen Federation"))
 )
 private val paperPlugins = listOf(
     FakePluginInstance("CraftEngine","0.0.65.19", null, listOf("XiaoMoMi"))

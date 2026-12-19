@@ -13,7 +13,10 @@ import kotlin.math.min
  */
 object SurgeryTreatment {
 
+    data class DestroyedRepair(val toughness: Double, val maxLoss: Double)
+
     enum class Stop {
+        REPAIRED,
         /** 还能继续下一轮。 */
         NONE,
         /** 该部位韧性已满。 */
@@ -34,6 +37,20 @@ object SurgeryTreatment {
         val stop: Stop
     ) {
         val finished: Boolean get() = stop != Stop.NONE
+    }
+
+    fun repairDestroyed(
+        part: BodyPart,
+        durability: Double,
+        durabilityCost: Double,
+        repair: DestroyedRepair
+    ): Result {
+        if (!part.destroyed) return Result(durability, 0.0, emptyList(), false, Stop.NOTHING)
+        if (durability <= 0.0 || durability < durabilityCost) {
+            return Result(durability, 0.0, emptyList(), false, Stop.NO_DURABILITY)
+        }
+        val restored = part.repairDestroyed(repair.toughness, repair.maxLoss)
+        return Result(durability - durabilityCost, restored, emptyList(), true, Stop.REPAIRED)
     }
 
     fun apply(
@@ -70,6 +87,7 @@ object SurgeryTreatment {
             val amount = min(toughness.amountFor(part.maxToughness), missing).coerceAtLeast(0.0)
             if (amount > 0) {
                 part.toughness = (part.toughness + amount).coerceAtMost(part.maxToughness)
+                part.destroyed = false
                 restored = amount
             }
         }

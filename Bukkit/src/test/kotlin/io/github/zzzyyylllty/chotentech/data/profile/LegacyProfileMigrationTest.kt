@@ -225,6 +225,20 @@ class LegacyProfileMigrationTest {
     }
 
     @Test
+    fun `pending selection survives a shared data reload with existing profiles`() {
+        val row = jsonUtils.toJson(SharedData(activeProfileId = "", tape = 7L), SharedData::class.java)
+        val store = Store(row).also { it.profile = "existing" }
+
+        store.run({ error("must not read legacy for an existing profile") })
+
+        val shared = readSharedData(store.shared!!)
+        assertEquals("", shared.activeProfileId)
+        assertEquals(7L, shared.tape)
+        assertEquals(0, store.sharedWrites)
+        assertEquals(0, store.profileWrites)
+    }
+
+    @Test
     fun `shared compatibility fields normalize but malformed types fail closed`() {
         val shared = readSharedData("""{"cid":null,"activeRanks":null,"settings":{"values":null},"friends":null}""")
         assertEquals(0L, shared.cid.id)
@@ -237,6 +251,7 @@ class LegacyProfileMigrationTest {
             """{"cid":{"id":"42","type":"NORMAL"}}""", """{"cid":{"id":1,"type":""}}""",
             """{"activeRanks":[]}""", """{"activeRanks":{"title":1}}""",
             """{"tape":"0"}""", """{"tape":1.5}""", """{"legacyProfileMigrated":"true"}""",
+            """{"activeProfileId":1}""", """{"activeProfileId":" "}""",
             """{"friends":[null]}""", """{"settings":{"values":{"x":1}}}""",
             """{"achievements":{"x":null}}""",
         )

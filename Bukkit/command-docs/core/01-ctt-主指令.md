@@ -83,7 +83,7 @@
 - **执行者要求**：玩家 / 控制台均可
 - **行为说明**：
   1. 先发送 `reloading...`；
-  2. 调用 `ChoTenTech.reloadCustomConfig()`（默认 `async = true`）。该方法内部会 `submit(async)`，负责 `config.reload()`、`baseConfig`、`currencyConfig`、`filterConfig`、`chatSettings`、`backpackConfig` 等配置文件重载，重新加载等级/力量/账号类型/成长档文件、`BaseManager.loadBases`、藏身处、站点、订阅、称号、惩罚、安全、成就（内部调用 `reloadAchievements()`）、枪械（`GunRegistry` / `GunExampleItems` / `GunSettings`）、商店与礼包、医疗包、消耗品等一大票子系统；
+  2. 调用 `ChoTenTech.reloadCustomConfig()`（默认 `async = true`）。该方法内部会 `submit(async)`，负责 `config.reload()`、`baseConfig`、`currencyConfig`、`filterConfig`、`chatSettings`、`backpackConfig` 等配置文件重载，重新加载等级/力量/账号类型/成长档文件、`BaseManager.loadBases`、藏身处、站点、订阅、称号、惩罚、安全、成就（内部调用 `reloadAchievements()`）、枪械（`GunSystem.reloadAll` 从 Sertraline 当前物品表重建 `GunRegistry`）、商店与礼包、医疗包、消耗品等一大票子系统；
   3. 随后在主线程执行 `SavePointConfig.load()`（重读 `saves.yml`）与 `SavePointManager.createHolograms()`（重建存档点全息图）——源码注释明确「`saves.yml` 热重载（主线程执行，异步 `reloadCustomConfig` 不包含存档点）」；
   4. 成功后发送 `reloading... Complete.`；任何异常被 `try/catch` 捕获，向发送者发送 `Error thrown. check console for info.` 与异常字符串（`$e`）。
   - 副作用：清空并重建脚本缓存（`ketherScriptCache`、`jsScriptCache`）、方块再生模板与 `levels` 表，因此重载后已在场的再生方块状态会丢失（由 `releaseRegenBlocks()` 释放）。

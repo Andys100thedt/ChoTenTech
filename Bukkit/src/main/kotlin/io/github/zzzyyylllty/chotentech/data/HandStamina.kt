@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 现在统一成一条规则：
  * - **消耗**一律走 [spend]，同时记下「最后一次消耗的时间」；
  * - **恢复**由 [tickRegen] 每 tick 调一次：距最后一次消耗满 `stamina.regen-delay-seconds`
- *   （默认 5 秒）之后，每秒回复「上限的 `stamina.regen-percent-per-second`」（默认 5%），
+ *   （默认 1 秒）之后，每秒回复「上限的 `stamina.regen-percent-per-second`」（默认 5%），
  *   再乘上属性 `hand_stamina_regen_multiplier`。
  *
  * ### 属性（`AttributeManager` 内置，可被物品 / Buff / 命令改）
@@ -28,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap
  * | `hand_stamina_max` | 手部体力**上限**（[PlayerData.maxHandStamina] 读它） |
  * | `hand_stamina_regen_multiplier` | 回复速度倍率（1.0 = 100%，0 = 不回复） |
  *
- * 例：上限 100、倍率 1.0 → 5 秒后每秒回 5 点；把倍率改成 2.0 就是每秒 10 点。
+ * 例：上限 100、倍率 1.0 → 1 秒后每秒回 5 点；把倍率改成 2.0 就是每秒 10 点。
  */
 object HandStamina {
 
@@ -74,7 +74,7 @@ object HandStamina {
         val data = player.getData() ?: return false
         val max = max(data)
         if (data.handStamina < max) data.handStamina = max
-        // 无限体力不参与「5 秒静默」计时，清掉记录避免离开基地后还残留一段等待
+        // 无限体力不参与恢复冷却计时，清掉记录避免离开基地后还残留一段等待
         lastSpendMs.remove(player.uniqueId)
         lastRegenMs.remove(player.uniqueId)
         return true
@@ -87,14 +87,16 @@ object HandStamina {
 
     /** 每秒回复多少「点」：上限 × 每秒百分比 × 属性倍率。 */
     fun regenPerSecond(player: Player, data: PlayerData): Double {
-        val percent = if (GunStateManager.shouldPauseHandStaminaRegen(player)) {
-            // 持枪且 `regen-pause-when-armed: true`：按「持枪恢复速度」算（默认 0 = 完全不回）
-            GunSettings.stamina.regenArmedPercentPerSecond
+        val armedRate = GunSettings.stamina.regenArmedPercentPerSecond
+        val percent = if (armedRate > 0.0 && GunStateManager.shouldPauseHandStaminaRegen(player)) {
+            armedRate
         } else {
             GunSettings.stamina.regenPercentPerSecond
         }
-        if (percent <= 0.0) return 0.0
-        return max(data) * (percent / 100.0) * regenMultiplier(player)
+        val baseAttribute = AttributeManager.getAttributeType("hand_stamina_regen")
+        val basePercent = if (baseAttribute == null) percent else
+            AttributeManager.getAttributeValue(player, baseAttribute.id) * (percent / baseAttribute.defaultValue)
+        return max(data) * (basePercent.coerceAtLeast(0.0) / 100.0) * regenMultiplier(player)
     }
 
     /** 属性 `hand_stamina_regen_multiplier`（未注册时按 1.0 处理，避免「属性没配 = 不回复」）。 */
@@ -169,13 +171,13 @@ object HandStamina {
     // ==================== 恢复 ====================
 
     /**
-     * 结算一次自然恢复（由 `listener/onFoodTimer.kt` 的体力 tick 驱动，**每 20 tick 一次**）。
+     * 结算一次自然恢复（**每 tick 一次**）。
      *
-     * 规则：**距最后一次消耗满 `regen-delay-seconds`（默认 5 秒）之后**，
+     * 规则：**距最后一次消耗满 `regen-delay-seconds`（默认 1 秒）之后**，
      * 按「上限 × 每秒百分比 × 属性倍率」回复。
      *
      * 实现按**真实经过时间**折算，而不是假设「一次调用 = 一 tick」：
-     * 调用频率变了（现在是每秒一次）也不会把速率算错。
+     * 调用频率变化时仍按同样的每秒速率恢复。
      */
     fun tickRegen(player: Player, data: PlayerData) {
         val max = max(data)
@@ -187,22 +189,17 @@ object HandStamina {
         }
         if (data.handStamina >= max) {
             data.handStamina = max
+            lastRegenMs.remove(player.uniqueId)
             return
         }
-        // 5 秒静默期：最后一次消耗之后先不回，避免「扣完立刻被自然恢复抹平」
-        val since = sinceLastSpendMs(player)
-        if (since >= 0L && since < regenDelayMs()) return
-
         val now = System.currentTimeMillis()
-        val last = lastRegenMs[player.uniqueId]
-        if (last == null) {
-            lastRegenMs[player.uniqueId] = now
-            return
-        }
+        val readyAt = lastSpendMs[player.uniqueId]?.plus(regenDelayMs())
+        if (readyAt != null && now < readyAt) return
+        val last = lastRegenMs.put(player.uniqueId, now) ?: readyAt ?: now
+        val start = maxOf(last, readyAt ?: last)
         // 卡服/长 tick 时不要一次回一大截，最多按 5 秒结算
-        val elapsedMs = (now - last).coerceIn(0L, 5000L)
+        val elapsedMs = (now - start).coerceIn(0L, 5000L)
         if (elapsedMs <= 0L) return
-        lastRegenMs[player.uniqueId] = now
 
         val perSecond = regenPerSecond(player, data)
         if (perSecond <= 0.0) return

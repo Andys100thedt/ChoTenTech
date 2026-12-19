@@ -10,6 +10,9 @@ import io.github.zzzyyylllty.chotentech.data.getData
 import io.github.zzzyyylllty.chotentech.data.playFor
 import io.github.zzzyyylllty.chotentech.util.toComponent
 import io.github.zzzyyylllty.chotentech.function.HealingManager
+import io.github.zzzyyylllty.chotentech.function.MedkitAnimation
+import io.github.zzzyyylllty.chotentech.function.MedicinalVariant
+import io.github.zzzyyylllty.sertraline.Sertraline
 import io.github.zzzyyylllty.chotentech.function.HealingPhase
 import io.github.zzzyyylllty.chotentech.function.PostReason
 import io.github.zzzyyylllty.chotentech.function.bleedout.BleedoutManager
@@ -44,7 +47,7 @@ import kotlin.math.min
  *
  * 与医疗包（[io.github.zzzyyylllty.chotentech.function.HealingManager]）的三点关键差异：
  * 1. **一次只处理一个部位**——Dialog 里选中即锁定，中途不换部位。
- * 2. `per` 阶段开始后按配置**禁止取消 / 移动 / 跳跃**，用来做「不可打断的长手术」。
+ * 2. 从前摇至后摇按配置**禁止取消 / 移动 / 跳跃**，用来做「不可打断的长手术」。
  * 3. 可以作用于 `DESTROYED` 部位——`BodyPart.heal` 会拒绝损毁部位，
  *    所以这里直接写 `toughness`，由手术自身承担「把部位从 0 拉起来」的语义。
  *
@@ -66,7 +69,27 @@ object SurgeryManager {
         var phaseTicks: Int = 0,
         var perInterval: Int = 0,
         var postReason: PostReason = PostReason.COMPLETE
-    )
+    ) {
+        internal val modelId = Sertraline.api().getId(item)?.takeIf {
+            it.endsWith("_surgical_kit") && MedicinalVariant.find(it)?.family == "kit"
+        }
+        internal val animation = MedkitAnimation()
+        internal val capacity = item.getItemTag()["sertraline_data"]?.asCompound()?.get("maxdurability")
+            ?.let { it.asDouble() ?: it.asString()?.toDoubleOrNull() } ?: 1.0
+        internal var left = durability(item)
+        internal var opening = 60
+    }
+
+    private fun render(player: Player, state: SurgeryState) {
+        val id = state.modelId ?: return
+        val frame = when (state.phase) {
+            HealingPhase.PRE -> 60 - 60 * state.phaseTicks / ticks(state.config.preTime).coerceAtLeast(1)
+            HealingPhase.HEALING -> 380 - 320 * state.perInterval / ticks(state.config.perTime).coerceAtLeast(1)
+            HealingPhase.POST -> state.opening * state.phaseTicks / ticks(state.config.postTime).coerceAtLeast(1)
+        }
+        val stock = kotlin.math.ceil(4 * state.left / state.capacity.coerceAtLeast(1.0)).toInt().coerceIn(1,4)
+        state.animation.render(player, state.slot, id, frame.coerceIn(0,380), stock)
+    }
 
     private val states = mutableMapOf<UUID, SurgeryState>()
     private var task: PlatformExecutor.PlatformTask? = null
@@ -75,10 +98,10 @@ object SurgeryManager {
     fun isInSurgeryOrPost(uuid: UUID): Boolean = uuid in states
     fun getState(uuid: UUID): SurgeryState? = states[uuid]
 
-    /** `per` 阶段且配置为不可取消时，任何取消请求都应被吞掉。 */
+    /** 前摇、操作、后摇共享同一套限制。 */
     fun isLocked(uuid: UUID): Boolean {
         val state = states[uuid] ?: return false
-        return state.phase == HealingPhase.HEALING && !state.config.cancellable
+        return !state.config.cancellable
     }
 
     // ==================== 耐久 ====================
@@ -111,7 +134,7 @@ object SurgeryManager {
 
     // ==================== 入口 ====================
 
-    /** 右键手术刀：弹出部位选择。一次只能选一个部位。 */
+    /** 右键手术物品：弹出部位选择。一次只能选一个部位。 */
     fun open(player: Player, config: SurgeryConfig, item: ItemStack) {
         // 以前这里是静默 return，玩家点手术刀什么都不发生，也没法判断是自己状态不对
         // 还是物品坏了。按分支给出原因。
@@ -155,16 +178,26 @@ object SurgeryManager {
             }, ClickCallback.Options.builder().uses(1).build())).build()
         }
 
-        val buttons = body.parts.values.map { button(it) }
+        val buttons = body.parts.values.filter { config.destroyedRepair == null || it.destroyed }.map { button(it) }
+        if (buttons.isEmpty()) {
+            player.sendActionBar("<#EFDF8F>没有可手术的损毁部位".toComponent())
+            return
+        }
+        val repair = config.destroyedRepair
+        val treatment = if (repair != null) {
+            "单次修复一个损毁部位，恢复至 ${num(repair.toughness)} 点韧性，部位韧性上限降低 ${num(repair.maxLoss * 100)}%"
+        } else "每轮恢复 ${describe(config)}"
+        val timing = if (repair != null) "手术耗时 ${num(config.perTime)}s"
+            else "每 ${num(config.perTime)}s 结算一次"
         val lines = listOf(
-            DialogBody.plainMessage("一次手术只能处理一个部位。".toComponent()),
+            DialogBody.plainMessage("选定部位后开始手术，直至收起前无法取消、移动或跳跃。".toComponent()),
             DialogBody.plainMessage(
-                ("每轮恢复 ${describe(config)}，消耗耐久 ${num(config.durabilityCost)}" +
+                ("$treatment，消耗耐久 ${num(config.durabilityCost)}" +
                     "、饱食 ${num(config.costFood)}、精神 ${num(config.costSan)}、水分 ${num(config.costWater)}。")
                     .toComponent()
             ),
             DialogBody.plainMessage(
-                ("准备 ${num(config.preTime)}s 后开始，每 ${num(config.perTime)}s 结算一次" +
+                ("准备 ${num(config.preTime)}s 后开始，$timing" +
                     (if (!config.cancellable) "，开始后不可取消" else "") +
                     (if (!config.moveable) "、不可移动" else "") +
                     (if (!config.jumpable) "、不可跳跃" else "") + "。").toComponent()
@@ -196,12 +229,14 @@ object SurgeryManager {
         val canRemove = part.effects.keys.any { it in config.removeDebuff }
         val canRestore = part.percentage < 1 &&
             config.toughness.amountFor(part.maxToughness) > 0
-        if (!canRemove && !canRestore) {
+        val eligible = if (config.destroyedRepair != null) part.destroyed else canRemove || canRestore
+        if (!eligible) {
             player.sendActionBar("<#EFDF8F>该部位没有手术可处理的内容".toComponent())
             return
         }
-        if (durability(item) <= 0) {
-            player.sendActionBar("<#E08A98>手术刀耐久不足".toComponent())
+        val available = durability(item)
+        if (available <= 0 || (config.destroyedRepair != null && available < config.durabilityCost)) {
+            player.sendActionBar("<#E08A98>手术物品耐久不足".toComponent())
             return
         }
         val slot = player.inventory.heldItemSlot
@@ -229,11 +264,13 @@ object SurgeryManager {
             }
             if (remaining.amount > 0) player.world.dropItemNaturally(player.location, remaining)
         }
+        player.isSprinting = false
+        MedkitAnimation.stopConsumable(player)
         player.inventory.setItem(slot, useItem)
         states[player.uniqueId] = SurgeryState(
             config = config, item = useItem.clone(), slot = slot, profile = data, partId = partId,
             phaseTicks = ticks(config.preTime)
-        )
+        ).also { render(player, it) }
         config.soundPre.playFor(player)
         player.sendActionBar(
             "<#84D1CB>准备手术：<#F2F5FA>${BodyParts.names[partId]} <#A9B4C3>${num(config.preTime)}s 后开始".toComponent()
@@ -242,11 +279,11 @@ object SurgeryManager {
 
     // ==================== 取消与收尾 ====================
 
-    /** 外部请求取消；`per` 阶段不可取消时会被忽略。 */
+    /** 外部请求取消时遵守手术配置。 */
     fun cancel(player: Player, reason: PostReason) {
         val state = states[player.uniqueId] ?: return
         if (state.phase == HealingPhase.POST) return
-        if (state.phase == HealingPhase.HEALING && !state.config.cancellable) return
+        if (!state.config.cancellable) return
         post(player, state, reason)
     }
 
@@ -256,6 +293,9 @@ object SurgeryManager {
     }
 
     private fun post(player: Player, state: SurgeryState, reason: PostReason) {
+        if (state.phase == HealingPhase.PRE) {
+            state.opening = 60 - 60 * state.phaseTicks / ticks(state.config.preTime).coerceAtLeast(1)
+        }
         state.phase = HealingPhase.POST
         state.postReason = reason
         state.phaseTicks = ticks(state.config.postTime)
@@ -268,33 +308,41 @@ object SurgeryManager {
 
     @Awake(LifeCycle.ACTIVE)
     fun startSurgeryTick() {
-        task = submit(period = 5) { tick() }
+        task = submit(period = 1) { tick() }
     }
 
     @Awake(LifeCycle.DISABLE)
     fun stopSurgeryTick() {
         task?.cancel()
+        states.forEach { (uuid, state) -> Bukkit.getPlayer(uuid)?.let { state.animation.stop(it) } }
         states.clear()
     }
 
-    private fun ticks(seconds: Double): Int = (seconds * 4).toInt().coerceAtLeast(0)
+    private fun ticks(seconds: Double): Int = (seconds * 20).toInt().coerceAtLeast(0)
 
     private fun tick() {
+        if (states.isEmpty()) return
         for ((uuid, state) in states.toMap()) {
             // 单个玩家出错不能打断整轮：这里会碰属性同步 / 音效 / 发包，一次异常会让
-            // 当轮剩余玩家的手术全部漏结算，而且 5 tick 后重复同一处异常。
+            // 当轮剩余玩家的手术全部漏结算，下一帧还会重复同一处异常。
             try {
                 val player = Bukkit.getPlayer(uuid)
                 if (player == null || player.isDead || player.getData() !== state.profile) {
                     states.remove(uuid)
+                    if (player != null) state.animation.stop(player)
                     continue
                 }
                 if (state.phase == HealingPhase.POST) {
                     if (--state.phaseTicks <= 0) {
                         states.remove(uuid)
+                        state.animation.stop(player)
                         state.config.soundEnd.playFor(player)
                         player.sendActionBar("<#8FD4A6>手术结束".toComponent())
-                    }
+                    } else if (player.inventory.heldItemSlot == state.slot &&
+                        (player.inventory.itemInMainHand == state.item ||
+                            (state.left <= 0 && player.inventory.itemInMainHand.type.isAir))) {
+                        render(player, state)
+                    } else state.animation.stop(player)
                     continue
                 }
                 if (BleedoutManager.isDowned(uuid)) {
@@ -308,18 +356,30 @@ object SurgeryManager {
                 }
                 if (state.phase == HealingPhase.PRE) {
                     if (--state.phaseTicks > 0) {
+                        render(player, state)
                         continue
                     }
                     state.phase = HealingPhase.HEALING
                     state.config.soundStart.playFor(player)
                     player.sendActionBar("<#84D1CB>手术开始".toComponent())
+                    if (state.modelId != null || state.config.destroyedRepair != null) {
+                        state.perInterval = ticks(state.config.perTime).coerceAtLeast(1)
+                        render(player, state)
+                        continue
+                    }
                 }
-                if (--state.perInterval > 0) continue
+                if (--state.perInterval > 0) {
+                    render(player, state)
+                    continue
+                }
                 state.perInterval = ticks(state.config.perTime).coerceAtLeast(1)
                 treat(player, state, held)
-                state.item.itemMeta = held.itemMeta
+                if (held.amount > 0) state.item.itemMeta = held.itemMeta
                 state.item.amount = held.amount
+                render(player, state)
             } catch (e: Exception) {
+                states.remove(uuid)
+                Bukkit.getPlayer(uuid)?.let { state.animation.stop(it) }
                 io.github.zzzyyylllty.chotentech.util.devLog("[Surgery] 手术 tick 异常（$uuid）: ${e.message}")
             }
         }
@@ -338,7 +398,11 @@ object SurgeryManager {
         }
 
         // 结算全部交给纯逻辑，运行时只负责消耗与播报。
-        val result = SurgeryTreatment.apply(
+        val repair = config.destroyedRepair
+        val result = if (repair != null) {
+            BodyHealthManager.syncMaxima(player, body)
+            SurgeryTreatment.repairDestroyed(part, available, config.durabilityCost, repair)
+        } else SurgeryTreatment.apply(
             body = body,
             partId = state.partId,
             durability = available,
@@ -358,8 +422,13 @@ object SurgeryManager {
         }
 
         if (!result.worked) {
-            player.sendActionBar("<#8FD4A6>${BodyParts.names[part.id]} 已无可手术内容".toComponent())
-            forceStop(player, PostReason.COMPLETE)
+            if (result.stop == SurgeryTreatment.Stop.NO_DURABILITY) {
+                player.sendActionBar("<#E08A98>手术物品耐久不足".toComponent())
+                forceStop(player, PostReason.ITEM_LOST)
+            } else {
+                player.sendActionBar("<#8FD4A6>${BodyParts.names[part.id]} 已无可手术内容".toComponent())
+                forceStop(player, PostReason.COMPLETE)
+            }
             return
         }
 
@@ -373,12 +442,13 @@ object SurgeryManager {
         }
         state.totalRestored += result.restored
         state.rounds++
+        state.left = result.durability
         setDurability(held, result.durability, player)
         BodyHealthManager.syncPenalties(player, body)
         config.soundHeal.playFor(player)
 
         player.sendActionBar(
-            ("<#84D1CB>手术中 <#A9B4C3>${BodyParts.names[part.id]} " +
+            ("<#84D1CB>${if (repair != null) "部位已修复" else "手术中"} <#A9B4C3>${BodyParts.names[part.id]} " +
                 "<#F2F5FA>${num(part.toughness)}<#6E7A8C>/${num(part.maxToughness)} " +
                 "<#A9B4C3>[${part.state}] 耐久 ${num(result.durability)}").toComponent()
         )
@@ -391,29 +461,35 @@ object SurgeryManager {
 
     // ==================== 阶段限制 ====================
 
-    /** `moveable: false` → `per` 阶段锁定水平位移，但仍允许抬头/低头与下落。 */
+    // Keep look input and gravity. Do not modify walk speed, movement attributes or FOV.
     @SubscribeEvent(ignoreCancelled = true)
     fun onMove(event: PlayerMoveEvent) {
         val state = states[event.player.uniqueId] ?: return
-        if (state.phase != HealingPhase.HEALING || state.config.moveable) return
+        if (state.config.moveable || event is org.bukkit.event.player.PlayerTeleportEvent) return
         val from = event.from
         val to = event.to
-        if (from.x == to.x && from.y == to.y && from.z == to.z) return
-        // 只锁 x/z。原先直接 `event.to = event.from` 会把 yaw/pitch 一起回滚，导致手术中
-        // 完全无法转头（每次移动事件都被打回原朝向，与反作弊高频对撞）；同时它连 y 也锁死，
-        // 在空中的玩家会悬停不落地。保留 y 与朝向，只抹掉水平位移。
+        if (from.x == to.x && from.z == to.z && (to.y <= from.y || state.config.jumpable)) return
         event.to = to.clone().apply {
             x = from.x
             z = from.z
+            if (!state.config.jumpable) y = min(from.y, to.y)
         }
     }
 
-    /** `jumpable: false` → `per` 阶段拦截跳跃。 */
     @SubscribeEvent(ignoreCancelled = true)
     fun onJump(event: PlayerJumpEvent) {
         val state = states[event.player.uniqueId] ?: return
-        if (state.phase != HealingPhase.HEALING || state.config.jumpable) return
-        event.isCancelled = true
+        if (!state.config.jumpable) event.isCancelled = true
+    }
+
+    @SubscribeEvent(ignoreCancelled = true)
+    fun onSprint(event: org.bukkit.event.player.PlayerToggleSprintEvent) {
+        if (event.isSprinting && states[event.player.uniqueId]?.config?.moveable == false) event.isCancelled = true
+    }
+
+    @SubscribeEvent
+    fun onSurgeryQuit(event: org.bukkit.event.player.PlayerQuitEvent) {
+        states.remove(event.player.uniqueId)?.animation?.stop(event.player)
     }
 
     /** 不可取消的手术在 `per` 阶段免疫打断：受击不再中止手术。 */

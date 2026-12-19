@@ -265,7 +265,7 @@ object GunConfigParser {
                 // 文档 §2.3 承诺「缺键 / 非正值回退全局值」：缺键时直接取 GunSettings.heat
                 // （以前缺键回落硬编码 100 / 5 / 0.06，改了 gun-mechanism.yml 的 heat 段对没写键的枪无效）。
                 // 非正值同样回退：`heatPerShot: 0` 就是一把永不升温的免热枪，`coolPerTick: 0`
-                // 会让热量永久卡死（配合 heatLocked 直接锁死开火）。负 jamChance 钳到 0。
+                // 会让热量无法冷却。负 jamChance 钳到 0。
                 // 依赖 GunSettings 先于 GunRegistry 加载（见 GunSystem.reloadAll）。
                 heatCapacity = positiveOr(dbl(map, "heatCapacity", heat.capacity), heat.capacity),
                 heatPerShot = positiveOr(dbl(map, "heatPerShot", heat.perShot), heat.perShot),

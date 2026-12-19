@@ -1,5 +1,6 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
+import io.github.zzzyyylllty.chotentech.listener.syncSprintFood
 import io.github.zzzyyylllty.chotentech.data.getData
 import io.github.zzzyyylllty.chotentech.util.minimessage.legacyToMiniMessage
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
@@ -91,17 +92,21 @@ object GunAim {
             if (data.handStamina + 1e-6 < cost) {
                 state.drawing = false
                 state.drawTicks = 0
+                state.drawTotalTicks = 0
                 if (notify) notifyDrawBlocked(player, cost)
                 return false
             }
             // 统一走 HandStamina.spend：扣体力的同时也刷新「最后一次消耗时间」，
-            // 5 秒静默期从这个时刻开始算（见 data/HandStamina.kt）。
+            // 恢复冷却从这个时刻开始算（见 data/HandStamina.kt）。
             io.github.zzzyyylllty.chotentech.data.HandStamina.spend(player, data, cost)
         }
 
         state.drawing = true
         state.drawApplied = true
         state.drawTicks = (gun.usage.draw * 20.0).toInt().coerceAtLeast(1)
+        state.drawTotalTicks = state.drawTicks
+        GunSounds.play(player, GunSettings.sounds.draw, volume = 0.8f)
+        syncSprintFood(player)
         // 换枪后瞄准状态不继承
         setAds(player, false)
         return true
@@ -170,7 +175,7 @@ object GunAim {
         }
         // 换弹 / 拉栓 / 排障 / 卸弹匣读条中不能举镜：模型此时显示的是 reload / bolt，
         // 以前照样进 ADS，玩家一边换弹一边放大视野、挂着减速，状态和画面对不上。
-        if (actionBlocksAds(player)) return
+        if (actionBlocksAds(player) || GunModel.isMuzzleBlocked(player)) return
         val now = System.currentTimeMillis()
         if (!state.ads && !hasHoldStamina(player)) {
             // 体力耗尽时 tick 会立刻把瞄准退掉；不拦的话按住右键每 4 tick 重进一次，
@@ -227,8 +232,8 @@ object GunAim {
             setAds(player, false)
             return
         }
-        // 瞄准中起了换弹 / 拉栓读条（Q、菜单、右键拉栓）：退出瞄准，还原视野与移速
-        if (actionBlocksAds(player)) setAds(player, false)
+        // 瞄准时贴墙或开始换弹等互斥动作，恢复视野与移速。
+        if (actionBlocksAds(player) || GunModel.isMuzzleBlocked(player)) setAds(player, false)
     }
 
     private fun enterAds(player: Player, gun: GunData) {
@@ -305,6 +310,7 @@ object GunAim {
         }
         if (state.ads == ads) return
         state.ads = ads
+        syncSprintFood(player)
         state.adsTicks = 0
         if (!ads) {
             ThermalManager.clear(player)
@@ -317,6 +323,7 @@ object GunAim {
             // 视野倍率 = max(枪的开镜倍率, 瞄具倍率)：装 4 倍镜时画面确实放大 4 倍
             if (GunSettings.scope.enabled) GunZoom.setZoom(player, gun?.let { adsZoom(it, held) } ?: DEFAULT_ZOOM)
             GunModel.applyModel(player, GunModel.State.AIMING)
+            GunModel.pushFirstPose(player, GunModel.InputPose.AIM)
         } else {
             GunZoom.clear(player)
             GunModel.applyModel(player, GunModel.State.GENERAL)
@@ -333,7 +340,7 @@ object GunAim {
      * 模型用 [GunModel.release] 而不是只忘记缓存：离手前把那把枪写回 general，
      * 否则它会带着 aiming / reload / shoot / blocked 模型躺在背包或地上。
      */
-    fun reset(player: Player) {
+    fun reset(player: Player, stowDisplay: Boolean = false, switchingHotbar: Boolean = false) {
         ThermalManager.clear(player)
         val state = GunStateManager.existing(player)
         state?.let {
@@ -343,12 +350,9 @@ object GunAim {
         }
         applyMoveSpeed(player, false)
         GunZoom.clear(player)
-        GunModel.release(player)
+        GunModel.release(player, stowDisplay, switchingHotbar)
         GunNameplate.forget(player)
-        // 不手持枪械就不该继续显示「耐久 / 体力」那一行：ActionBar 不会自己消失。
-        // 只在本来有持枪状态时清：换世界 / 死亡对所有玩家都会走到这里，
-        // 无条件发空 ActionBar 会把别的插件正在显示的那一行抹掉。
-        if (state != null) GunHud.clear(player)
+        GunHud.clearHeat(player)
     }
 
     // ==================== 移速 ====================

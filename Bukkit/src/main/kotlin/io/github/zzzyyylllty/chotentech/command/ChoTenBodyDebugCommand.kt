@@ -393,6 +393,8 @@ object ChoTenBodyDebugCommand {
         val before = target.toughness
         val clamped = value.coerceIn(0.0, target.maxToughness)
         target.toughness = clamped
+        // Explicitly setting a positive value remains the debug/admin recovery path.
+        if (clamped > 0.0) target.destroyed = false
         sync(player, body)
         sender.sendComponent(
             "<#8FD4A6>${BodyParts.names[target.id]}<#A9B4C3> 韧性 ${num(before)} → <#F2F5FA>${num(clamped)}" +

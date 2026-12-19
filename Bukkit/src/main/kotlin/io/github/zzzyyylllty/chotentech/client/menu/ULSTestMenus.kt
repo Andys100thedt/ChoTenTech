@@ -213,7 +213,10 @@ object ULSTestMenus {
         ) { context ->
             val player = context.player
             // 不减到死：测试菜单把人弄死会很碍事。
+            val before = player.health
             player.health = maxOf(1.0, player.health - 2.0)
+            io.github.zzzyyylllty.chotentech.function.body.BodyHealthManager
+                .recordHealthLoss(player, before, player.health)
             pushData(player)
             player.sendMessage("§7[§bULS§7] §f已扣血，当前 §b${player.health.toInt()}§f。")
             true

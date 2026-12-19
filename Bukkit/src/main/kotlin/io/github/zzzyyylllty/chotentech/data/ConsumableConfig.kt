@@ -54,6 +54,8 @@ data class ConsumableEffect(
     val chance: Double = 100.0,
     // health 效果的回血上限(最大生命的百分比,0 = 无上限)
     val cap: Double = 0.0,
+    // bleed_treatment策略: minor_only / major_only / any_prefer_major
+    val treatment: String? = null,
 )
 
 /** Track active tick_task PlatformTask references per player UUID. Cancelled on death. */
@@ -77,37 +79,53 @@ data class ConsumableConfig(
     val effects: List<ConsumableEffect>,
     val instant: Boolean = false,
     val medical: Boolean = false,
+    val durationTicks: Int? = null,
 ) {
+    /** Apply configured effects; bleed-only completion is committed separately after validation. */
     fun apply(player: Player) {
         val helper = ChoTenDataHelper(player)
-        // Pre-cleanup: remove old modifiers sharing the same UUID so reapplication replaces, not stacks
         val seen = mutableSetOf<UUID>()
         for (ef in effects) {
             if (ef.effect == "modifier" && ef.modifierUuid != null) {
                 val uuid = UUID.nameUUIDFromBytes(ef.modifierUuid!!.toByteArray())
-                if (seen.add(uuid)) {
-                    AttributeManager.removeModifierByUuid(player.uniqueId, uuid)
-                }
+                if (seen.add(uuid)) AttributeManager.removeModifierByUuid(player.uniqueId, uuid)
             }
         }
-        for (ef in effects) {
-            applySingleEffect(player, helper, ef)
-        }
+        effects.filter { it.effect != "bleed_treatment" }.forEach { applySingleEffect(player, helper, it) }
+    }
+
+    fun applyBleedTreatment(player: Player): Boolean {
+        val effect = effects.firstOrNull { it.effect == "bleed_treatment" } ?: return false
+        val strategy = effect.treatment ?: effect.mode
+        val body = player.getData()?.bodyHealth ?: return false
+        val selected = selectBleedPart(body, strategy) ?: return false
+        return if (strategy == "minor_only") body.removeEffect(selected.id, MINOR_BLEED) else body.bandage(selected.id)
     }
 
     companion object {
+        internal fun selectBleedPart(body: PlayerBodyHealth, strategy: String): BodyPart? {
+            val wanted = when (strategy.lowercase()) {
+                "minor_only" -> listOf(MINOR_BLEED)
+                "major_only" -> listOf(MAJOR_BLEED)
+                "any_prefer_major" -> listOf(MAJOR_BLEED, MINOR_BLEED)
+                else -> return null
+            }
+            for (type in wanted) {
+                body.parts.values.filter { !it.destroyed && it.effects.containsKey(type) }
+                    .maxByOrNull { BodyParts.priorities[it.id] ?: 1.0 }?.let { return it }
+            }
+            return null
+        }
+
         fun applySingleEffect(player: Player, helper: ChoTenDataHelper, ef: ConsumableEffect) {
-            // Random chance skip
+            // Random chance skip is a successful no-op, as before.
             if (ef.chance < 100.0 && kotlin.random.Random.nextDouble() * 100 >= ef.chance) return
             when (ef.effect) {
                 "bandage" -> {
-                    val body = helper.data.bodyHealth
-                    val selected = body.parts.values.filter { !it.destroyed &&
-                        (it.effects.containsKey(MAJOR_BLEED) || it.effects.containsKey(MINOR_BLEED)) }
-                        .maxByOrNull { (if (it.effects.containsKey(MAJOR_BLEED)) 2.0 else 1.0) *
-                            (BodyParts.priorities[it.id] ?: 1.0) }
-                    selected?.let { body.bandage(it.id) }
+                    val selected = selectBleedPart(helper.data.bodyHealth, "minor_only") ?: return
+                    helper.data.bodyHealth.removeEffect(selected.id, MINOR_BLEED)
                 }
+                "bleed_treatment" -> Unit // Committed once by applyBleedTreatment after the animation.
                 "health" -> {
                     if (io.github.zzzyyylllty.chotentech.function.bleedout.BleedoutManager.isDowned(player.uniqueId)) return
                     val hp = player.health
@@ -124,7 +142,13 @@ data class ConsumableConfig(
                                 player.health
                             }
                         }
-                        "set" -> player.health = ef.value.coerceIn(0.0, minOf(capHp, maxHp))
+                        "set" -> {
+                            val target = ef.value.coerceIn(0.0, minOf(capHp, maxHp))
+                            val before = player.health
+                            player.health = target
+                            io.github.zzzyyylllty.chotentech.function.body.BodyHealthManager
+                                .recordHealthLoss(player, before, player.health)
+                        }
                         "percent" -> {
                             val target = hp + maxHp * (ef.value / 100.0)
                             player.health = if (ef.value >= 0) {
@@ -313,7 +337,10 @@ data class ConsumableConfig(
                     val thresholdPercent = ef.value.coerceIn(0.0, 100.0)
                     val targetPercent = (ef.amplifier.toDouble().takeIf { it > 0 } ?: thresholdPercent).coerceIn(0.0, 100.0)
                     if (player.health / player.maxHealth < thresholdPercent / 100.0) {
+                        val before = player.health
                         player.health = player.maxHealth * (targetPercent / 100.0)
+                        io.github.zzzyyylllty.chotentech.function.body.BodyHealthManager
+                            .recordHealthLoss(player, before, player.health)
                     }
                 }
 
@@ -365,6 +392,12 @@ private fun loadConsumableFile(file: File) {
                 val chance = (map["chance"]?.toString()?.toDoubleOrNull()) ?: 100.0
 
                 when (effectType) {
+                    "bleed_treatment" -> effects.add(ConsumableEffect(
+                        effect = effectType, mode = mode,
+                        treatment = map["treatment"]?.toString() ?: map["mode"]?.toString(),
+                        chance = chance,
+                    ))
+                    "bandage" -> effects.add(ConsumableEffect(effect = effectType, mode = mode, chance = chance))
                     "potion" -> effects.add(ConsumableEffect(
                         effect = effectType, mode = mode, value = value,
                         potionId = map["potion"]?.toString(),
@@ -469,7 +502,8 @@ private fun loadConsumableFile(file: File) {
             if (effects.isNotEmpty()) {
                 val instant = sec.getBoolean("instant", false)
                 val medical = sec.getBoolean("medical", false)
-                consumableConfigs[id] = ConsumableConfig(id, effects, instant, medical)
+                val durationTicks = sec.getInt("useTicks", 0).takeIf { it > 0 }
+                consumableConfigs[id] = ConsumableConfig(id, effects, instant, medical, durationTicks)
             }
         }
     } catch (e: Exception) {
@@ -483,6 +517,11 @@ private fun parseSingleEffect(map: Map<*, *>): ConsumableEffect? {
     val value = (map["value"]?.toString()?.toDoubleOrNull()) ?: 0.0
     val chance = (map["chance"]?.toString()?.toDoubleOrNull()) ?: 100.0
     return when (type) {
+        "bleed_treatment" -> ConsumableEffect(
+            effect = type, mode = mode,
+            treatment = map["treatment"]?.toString() ?: map["mode"]?.toString(),
+            chance = chance,
+        )
         "health" -> ConsumableEffect(
             effect = type, mode = mode, value = value, chance = chance,
             cap = (map["cap"]?.toString()?.toDoubleOrNull()) ?: 0.0,

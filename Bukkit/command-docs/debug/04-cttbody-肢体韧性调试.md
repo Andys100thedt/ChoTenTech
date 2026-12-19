@@ -217,10 +217,37 @@
 
 打印部位表（默认上限 / 扩散倍率 / 治疗优先级）与全部效果 ID，省去翻源码或 yml。
 
+## 韧性恢复属性
+
+每秒韧性恢复由两组属性驱动，二者可以叠加，默认均为 0：
+
+| 属性 | 含义 |
+|---|---|
+| `toughness_regen` | 每秒恢复的**总量**，平分给当前所有未损毁部位 |
+| `toughness_head_regen` / `toughness_body_regen` / `toughness_stomach_regen` / `toughness_larm_regen` / `toughness_rarm_regen` / `toughness_lleg_regen` / `toughness_rleg_regen` | 对应部位**自身未损毁**时每秒额外恢复的韧性（不参与平分） |
+
+结算目标是 `PlayerBodyHealth.regenToughness`，在 `BodyHealthManager.tickPlayer` 的每秒分支末尾执行：
+
+- 损毁部位**不占平分的份额**：份额只除以未损毁部位数量，因此其份额会被其它未损毁部位均分；
+- 损毁部位也不会吃到自己的 `toughness_<部位>_regen`；
+- 满韧性的部位只吃差值，**多余的量不会溢出**给其它部位（平分是口径，不是总量守恒）；
+- 全部部位损毁时恢复属性完全不生效（0），损毁部位只能靠手术复原；
+- 属性 `minValue = 0.0`，负值 debuff 不会反过来扣韧性；非有限值/非正总量被忽略。
+
+观察方式：
+
+- `/cttatb` 的 `body` 分类会列出全部 8 个恢复属性 ID，可配合 `/cttatb get` 查看实际值；
+- `/cttbody show` 显示的部位韧性是心跳同步后的结果，可过几秒再 `show` 一次对比；
+- 恢复类针剂用 `effect: modifier` + `modifier: toughness_regen` 挂临时值：`adrenaline_injector` 0.5/秒 × 20 秒、
+  `etg_injector` 1.0/秒 × 60 秒、`golden_apple_injector` 0.4/秒 × 300 秒、`inocentia_injector` 1.5/秒 × 60 秒、
+  `zako_healer_injector` 0.8/秒 × 40 秒。`rainbow_injector`（带 `chance: 25`）与
+  `mule_injector`（本身带 `health_regen: -0.1` 副作用）未加该效果。
+
 ## 与其他指令的关系
 
 - `/cttdebug`（`chotentech-debug`）：通用数据倾倒，本指令的 `show` 是它的肢体专项替代。
-- `/atb`（`chotenattribute-debug`）：查各部位**最大韧性属性**（`toughness_head_max` 等）。
+- `/atb`（`chotenattribute-debug`）：查各部位**最大韧性属性**（`toughness_head_max` 等）与
+  韧性恢复属性（`toughness_regen`、`toughness_<部位>_regen`）。
   注意 `syncMaxima` 每 5 tick 会把 `maxToughness` 同步成属性值，所以想让最大韧性长期变化
   应改属性，而不是反复用 `toughness set`。
 - `/cttadmin`：`revive` 子指令与本指令的 `stage revive` 等价。
@@ -239,11 +266,13 @@
 ## 验证
 
 ```powershell
-./gradlew.bat test -x taboolibMainTask --offline --console=plain --no-daemon '-Dorg.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC -XX:-UseJVMCICompiler'
+./gradlew.bat test -x taboolibMainTask --offline --console=plain --no-daemon '-Dorg.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC'
 ```
 
 > 本机若出现 `Connection to the Kotlin daemon has been unexpectedly lost`，加 `--no-daemon`
 > 并放宽堆内存即可（GraalVM 25.0.2 + JVMCI 的本地编译器问题）。
+> 使用 GraalVM 时若要禁用 JVMCI，参数需写成 `-XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler`；
+> Temurin JDK 不接受单独的 `-XX:-UseJVMCICompiler`，会直接导致 Gradle 守护进程启动失败。
 
 `BodyHealthTest` 里针对本指令依赖的纯计算新增了两个用例：
 `penalty preview` 系列覆盖「损毁 + 贯穿总惩罚 + 后遗症」相加，以及「预览不推进计时器」。

@@ -1,8 +1,9 @@
-# Environmental damage weights are normalized; unmapped causes default to BODY.
+# Environmental damage weights are direct part multipliers (not normalized):
+# each part receives incoming damage × its value; 0 disables that part. Unmapped causes default to BODY.
 damage-distribution:
   DROWNING: {HEAD: 1}
   SUFFOCATION: {HEAD: 1}
-  FALL: {LLEG: 1, RLEG: 1}
+  FALL: {HEAD: 0.0, BODY: 0.1, STOMACH: 0.2, LARM: 0.0, RARM: 0.0, LLEG: 3.5, RLEG: 3.5}
   HOT_FLOOR: {LLEG: 1, RLEG: 1}
   BLOCK_EXPLOSION: {HEAD: 1, BODY: 1, STOMACH: 1, LARM: 1, RARM: 1, LLEG: 1, RLEG: 1}
   ENTITY_EXPLOSION: {HEAD: 1, BODY: 1, STOMACH: 1, LARM: 1, RARM: 1, LLEG: 1, RLEG: 1}
@@ -12,8 +13,10 @@ damage-distribution:
   FREEZE: {HEAD: 1, BODY: 1, STOMACH: 1, LARM: 1, RARM: 1, LLEG: 1, RLEG: 1}
 #
 # 以下均为注释，不改变任何现有行为，只是把判定语义写清楚：
-# 1) 权重会自动归一化：写 {LLEG: 1, RLEG: 1} 表示两腿各吃 50%；写 7 个部位等权表示
-#    每个部位各吃 1/7。总韧性伤害守恒，不会因为多写几个部位而放大伤害。
+# 1) 倍率不再归一化：每个部位按「事件伤害 × 倍率」承受伤害（韧性消耗即此值，血量伤害再按该部位
+#    受击前的韧性百分比减伤）。倍率总和可以大于 1，例如 FALL 合计 7.3：10 点摔落伤害 →
+#    左腿 35、右腿 35、胃部 2、身体 1。写 0.0 表示该部位不承受这次伤害。
+#    如果只想「按比例分配、不放大总量」，请自行让该 cause 的倍率之和为 1。
 # 2) ENTITY_ATTACK / PROJECTILE 故意不在此处出现：这两类走「瞄哪打哪」的判定
 #    （枪械读 chotentech_body_hit 元数据；近战用攻击者视线与受击者碰撞箱求交；
 #    弹射物用命中位置）。一旦在此显式配置，就会覆盖按准星分部位的逻辑，
@@ -22,9 +25,6 @@ damage-distribution:
 #    CRAMMING / CONTACT / THORNS / DRAGON_BREATH / SONIC_BOOM / ENTITY_SWEEP_ATTACK
 #    （MAGIC 已在 bypass-causes 里，通常不需要）
 bypass-causes: [VOID, WORLD_BORDER, KILL, SUICIDE, STARVATION, POISON, WITHER, MAGIC]
-water:
-  walk-consumption: 0.5
-  sprint-consumption: 1.0
 wound:
   jump-bleed-chance: 0.10
   sprint-bleed-chance: 0.05

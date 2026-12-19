@@ -1,0 +1,110 @@
+MinZe:
+  name: "<#DFBD7C>悯泽"
+  items:
+    # Lv.1 - 基础矿物
+    silver_ingot:
+      id: sertraline:silver_ingot
+      buy: money:150
+      sell: money:60
+    gold_ingot_low:
+      id: sertraline:gold_ingot_low
+      buy: money:280
+      sell: money:112
+    gold_ingot_medium:
+      id: sertraline:gold_ingot_medium
+      buy: money:340
+      sell: money:136
+    bronze_ingot:
+      id: sertraline:bronze_ingot
+      buy: money:240
+      sell: money:96
+    lead_ingot:
+      id: sertraline:lead_ingot
+      buy: money:120
+      sell: money:48
+    # Lv.1 - 研究材料收购
+    examination_paper:
+      id: sertraline:examination_paper
+      sell: money:192
+    disk:
+      id: sertraline:disk
+      sell: money:360
+    u_disk:
+      id: sertraline:u_disk
+      sell: money:192
+    basic_ai_core:
+      id: sertraline:basic_ai_core
+      sell: money:192
+    dullers_core:
+      id: sertraline:dullers_core
+      sell: money:320
+    # Lv.2 - 研究设备
+    steel_ingot:
+      id: sertraline:steel_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:400
+    ultraviolet_lamp:
+      id: sertraline:ultraviolet_lamp
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:480
+    soundproof_panel:
+      id: sertraline:soundproof_panel
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:480
+    raspberry_pi:
+      id: sertraline:raspberry_pi
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:900
+    hearing_aid:
+      id: sertraline:hearing_aid
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3200
+    3d_vision_glasses:
+      id: sertraline:3d_vision_glasses
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3000
+    record_player:
+      id: sertraline:record_player
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3300
+    # Lv.3 - 高级研究
+    pro_ai_core:
+      id: sertraline:pro_ai_core
+      requirements:
+        - mode: quest
+          value: TakeOffPlane
+          display: "需要完成任务「Take Off 飞机」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:7000

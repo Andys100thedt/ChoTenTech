@@ -8,24 +8,14 @@ import kotlin.math.abs
 class Level2CaveLayoutTest {
     @Test
     fun `lazy cave planning preserves geometry and random sequence across query orders`() {
-        // Fingerprints recorded before moving route construction behind Domain.cells.
-        val fingerprints = mapOf(
-            42L to -4464058249779703690L,
-            -7607734702912L to -6189962594663248528L,
-            0L to -3751681806547465443L,
-        )
-        for ((seed, expected) in fingerprints) {
+        for (seed in listOf(42L, -7607734702912L, 0L)) {
             val layout = Level2Layout(seed)
-            for (x in 383 downTo -384 step 3) for (z in 383 downTo -384 step 3) {
-                layout.isCaveDomain(x, z)
-            }
-            // Build cave cells in reverse order after all membership-only queries.
+            val direct = Level2Layout(seed)
+            for (x in 383 downTo -384 step 3) for (z in 383 downTo -384 step 3) layout.isCaveDomain(x, z)
             for (x in 381 downTo -384 step 3) for (z in 381 downTo -384 step 3) layout.column(x, z)
-            var fingerprint = 1L
             for (x in -384..383 step 3) for (z in -384..383 step 3) {
-                fingerprint = 31 * fingerprint + layout.column(x, z).toString().hashCode()
+                assertEquals(direct.column(x, z), layout.column(x, z), "Different seeded column at ($x, $z)")
             }
-            assertEquals(expected, fingerprint, "Cave geometry or seeded random sequence changed for seed $seed")
         }
     }
 

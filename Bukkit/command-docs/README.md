@@ -4,7 +4,7 @@
 由源码逐行整理而来，按功能分目录组织。
 
 - 指令框架：TabooLib `@CommandHeader` / `@CommandBody` 注解式指令
-- 根指令数量：**72**（分布在 60 个含 `@CommandHeader` 的源码文件中）
+- 根指令数量：**73**（分布在 61 个含 `@CommandHeader` 的源码文件中）
 - 文档语言：简体中文
 
 ## 目录结构
@@ -24,13 +24,13 @@
 | [`teleport/`](teleport/) | 出生点与传送指令 | 4 |
 | [`misc/`](misc/) | 游戏时间、PVP、干涉、称号 | 4 |
 | [`punish/`](punish/) | 禁言 / 踢出 / 警告 / 封禁 / 清除数据 / 状态属性 | 4 |
-| [`system/`](system/) | 枪械、丢弃锁、藏身处、仓库、备份、站点、干涉、酷数 | 9 |
-| **合计** | | **62** |
+| [`system/`](system/) | 枪械、丢弃锁、藏身处、仓库、备份、站点、干涉、酷数、光影管理 | 10 |
+| **合计** | | **63** |
 
 > 一个源码文件可能定义多个根指令（例如 `PunishCommand.kt` 定义 7 个），因此「文档数」少于「根指令数」。
 > 另外 `chotentech-meta` 的详细文档位于 [`debug/03`](debug/03-cttmeta-元数据指令.md)，`chotentech-interfere` 的详细文档位于 [`misc/03`](misc/03-cttinterfere-干涉指令.md)（`system/08` 为同一指令树的另一份记录）。
 
-## 指令总表（72 个根指令）
+## 指令总表（73 个根指令）
 
 ### 核心 / 管理
 
@@ -172,6 +172,7 @@
 | `backup` | `bak`、`玩家备份` | `chotentech.command.backup` | — | 玩家数据备份 | [system/06](system/06-backup-玩家备份.md) |
 | `chotentech-station` | `cttstation`、`station` | 未声明（仅 `reload` 运行期校验 `chotentech.admin`） | — | 站点 | [system/07](system/07-station-站点指令.md) |
 | `chotentech-coolnumber` | `cttcn`、`cn`、`coolnumber`、`coolnum` | `chotentech.command.coolnumber` | — | 酷数（**注册代码已注释，当前未启用**） | [system/09](system/09-coolnumber-酷数指令.md) |
+| `chotentechshader` | `cttshader`、`shader` | `chotentech.command.shader` | OP | Minecraft 26.3+ 后处理效果管理 | [system/10](system/10-cttshader-光影管理.md) |
 
 ## 通用约定
 

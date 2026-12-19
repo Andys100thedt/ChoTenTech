@@ -1,5 +1,6 @@
 package io.github.zzzyyylllty.chotentech.data
 
+import com.google.gson.Gson
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -15,7 +16,7 @@ class SurgeryTreatmentTest {
     fun `surgery restores a destroyed part that normal treatment refuses`() {
         val body = body()
         val head = body.parts.getValue("HEAD")
-        head.toughness = 0.0
+        head.apply { toughness = 0.0; destroyed = true }
         assertTrue(head.destroyed)
         // 常规治疗走 heal()，对损毁部位无效——这正是手术存在的理由。
         head.heal(10.0)
@@ -34,8 +35,8 @@ class SurgeryTreatmentTest {
         val body = body()
         val arm = body.parts.getValue("LARM")   // 最大 50
         val head = body.parts.getValue("HEAD")  // 最大 45
-        arm.toughness = 0.0
-        head.toughness = 0.0
+        arm.apply { toughness = 0.0; destroyed = true }
+        head.apply { toughness = 0.0; destroyed = true }
 
         val armResult = SurgeryTreatment.apply(body, "LARM", 100.0, 1.0,
             ToughnessRestore.Percent(10.0), emptyMap())
@@ -108,7 +109,7 @@ class SurgeryTreatmentTest {
     fun `unaffordable debuff aborts instead of skipping to toughness`() {
         val body = body()
         val leg = body.parts.getValue("RLEG")
-        leg.toughness = 0.0
+        leg.apply { toughness = 0.0; destroyed = true }
         leg.effects[MAJOR_BLEED] = effect(MAJOR_BLEED)
 
         val result = SurgeryTreatment.apply(body, "RLEG", 5.0, 1.0,
@@ -137,7 +138,7 @@ class SurgeryTreatmentTest {
     fun `running out of durability stops the operation`() {
         val body = body()
         val head = body.parts.getValue("HEAD")
-        head.toughness = 0.0
+        head.apply { toughness = 0.0; destroyed = true }
         // 耐久 1，本轮消耗 1：做完这一轮就耗尽。
         val result = SurgeryTreatment.apply(body, "HEAD", 1.0, 1.0,
             ToughnessRestore.Flat(10.0), emptyMap())
@@ -150,7 +151,7 @@ class SurgeryTreatmentTest {
     fun `a destroyed part needs several rounds to come back`() {
         val body = body()
         val leg = body.parts.getValue("LLEG") // 最大 50
-        leg.toughness = 0.0
+        leg.apply { toughness = 0.0; destroyed = true }
         var durability = 100.0
         var rounds = 0
         while (true) {
@@ -182,5 +183,48 @@ class SurgeryTreatmentTest {
 
         val withPercent = config.copy(toughness = ToughnessRestore.Percent(10.0))
         assertTrue(withPercent.operable)
+    }
+
+    @Test
+    fun `handheld kits repair just once and persist the reduced maximum`() {
+        val gson = Gson()
+        for ((restored, loss) in listOf(1.0 to 0.4, 10.0 to 0.2, 20.0 to 0.1)) {
+            val body = body()
+            val arm = body.parts.getValue("LARM")
+            val other = body.parts.getValue("RARM")
+            val repair = SurgeryTreatment.DestroyedRepair(restored, loss)
+            arm.apply { toughness = 0.0; destroyed = true }
+            other.apply { toughness = 0.0; destroyed = true }
+
+            assertFalse(SurgeryTreatment.repairDestroyed(arm, 0.5, 1.0, repair).worked)
+            val result = SurgeryTreatment.repairDestroyed(arm, 2.0, 1.0, repair)
+            assertTrue(result.finished)
+            assertEquals(1.0, result.durability)
+            assertEquals(restored, arm.toughness)
+            assertEquals(50.0 * (1.0 - loss), arm.maxToughness, 1e-9)
+            assertEquals(0.0, other.toughness)
+            assertFalse(SurgeryTreatment.repairDestroyed(arm, 1.0, 1.0, repair).worked)
+
+            val loaded = gson.fromJson(gson.toJson(body), PlayerBodyHealth::class.java).normalize()
+            val repaired = loaded.parts.getValue("LARM")
+            assertEquals(60.0 * (1.0 - loss), repaired.maximumAfterSurgery(60.0), 1e-9)
+            repaired.apply { toughness = 0.0; destroyed = true }
+            SurgeryTreatment.repairDestroyed(repaired, 1.0, 1.0, repair)
+            assertEquals(50.0 * (1.0 - loss) * (1.0 - loss), repaired.maximumAfterSurgery(50.0), 1e-9)
+            assertEquals(50.0, body().parts.getValue("LARM").maximumAfterSurgery(50.0))
+        }
+    }
+
+    @Test
+    fun `repeated surgery preserves at least one point of maximum toughness`() {
+        val arm = body().parts.getValue("LARM")
+        val repair = SurgeryTreatment.DestroyedRepair(1.0, 0.4)
+        repeat(12) {
+            arm.apply { toughness = 0.0; destroyed = true }
+            SurgeryTreatment.repairDestroyed(arm, 1.0, 1.0, repair)
+        }
+        assertEquals(1.0, arm.toughness)
+        assertEquals(1.0, arm.maxToughness)
+        assertEquals(1.0, arm.maximumAfterSurgery(50.0))
     }
 }

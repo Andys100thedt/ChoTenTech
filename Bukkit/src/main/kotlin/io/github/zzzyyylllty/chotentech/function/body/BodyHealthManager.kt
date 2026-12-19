@@ -4,6 +4,9 @@ import io.github.zzzyyylllty.chotentech.ChoTenTech.playerDataMap
 import io.github.zzzyyylllty.chotentech.data.*
 import io.github.zzzyyylllty.chotentech.function.bleedout.BleedoutManager
 import io.github.zzzyyylllty.chotentech.manager.AttributeManager
+import io.github.zzzyyylllty.chotentech.listener.ProfileListener
+import io.github.zzzyyylllty.chotentech.listener.isInBaseRegion
+import io.github.zzzyyylllty.chotentech.isSafeWorld
 import io.github.zzzyyylllty.chotentech.util.devLog
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
@@ -17,7 +20,6 @@ import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.event.entity.EntityDamageByEntityEvent
 import org.bukkit.event.entity.EntityDamageEvent
-import org.bukkit.event.player.PlayerMoveEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerToggleSprintEvent
 import org.bukkit.potion.PotionEffect
@@ -31,6 +33,8 @@ import taboolib.common.platform.service.PlatformExecutor
 import taboolib.module.configuration.Config
 import taboolib.module.configuration.Configuration
 import java.util.UUID
+import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.random.Random
@@ -39,11 +43,60 @@ object BodyHealthManager {
     @Config("body-health.yml")
     lateinit var settings: Configuration
     private var task: PlatformExecutor.PlatformTask? = null
-    private val moved = mutableSetOf<UUID>()
-    private val sprinted = mutableSetOf<UUID>()
     private val fakeLights = mutableMapOf<UUID, List<Location>>()
+    /** 部位 -> 该部位的每秒韧性恢复属性 ID（`toughness_<部位>_regen`），启动时算一次。 */
+    private val partRegenIds = BodyParts.defaults.keys.associateWith { "toughness_${it.lowercase()}_regen" }
     private val hpKey = NamespacedKey("chotentech", "body_health")
     private val speedKey = NamespacedKey("chotentech", "body_legs")
+    private val pendingHealthBeforeDamage = ConcurrentHashMap<UUID, ArrayDeque<Double>>()
+
+    /** Called by both the final damage-event monitor and direct health-decrease paths. */
+    fun recordHealthLoss(player: Player, oldHealth: Double, newHealth: Double) {
+        if (newHealth < oldHealth) NaturalHealthRegenCooldowns.record(player.uniqueId)
+    }
+
+    fun applyDirectHealthLoss(player: Player, amount: Double): Double {
+        if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) return 0.0
+        if (!amount.isFinite() || amount <= 0 || player.isDead) return 0.0
+        if (BleedoutManager.isDowned(player.uniqueId)) {
+            BleedoutManager.damageDowned(player)
+            return 0.0
+        }
+        val before = player.health
+        if (before <= amount) {
+            BleedoutManager.enterBleedout(player)
+        } else {
+            player.health = before - amount
+        }
+        val lost = before - player.health
+        recordHealthLoss(player, before, player.health)
+        return lost
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    fun captureHealthBeforeDamage(event: EntityDamageEvent) {
+        val player = event.entity as? Player ?: return
+        pendingHealthBeforeDamage.computeIfAbsent(player.uniqueId) { ArrayDeque() }.addLast(player.health)
+    }
+
+    @SubscribeEvent(priority = EventPriority.MONITOR)
+    fun recordDamageHealthLoss(event: EntityDamageEvent) {
+        val player = event.entity as? Player ?: return
+        val pending = pendingHealthBeforeDamage[player.uniqueId] ?: return
+        val before = pending.pollLast() ?: return
+        if (pending.isEmpty()) pendingHealthBeforeDamage.remove(player.uniqueId, pending)
+        if (event.isCancelled) return
+        // Health is changed after event dispatch; compare on the next tick against the real result.
+        submit(delay = 1) {
+            if (player.isOnline) recordHealthLoss(player, before, player.health)
+        }
+    }
+
+    @SubscribeEvent
+    fun clearRegenCooldownOnQuit(event: PlayerQuitEvent) {
+        pendingHealthBeforeDamage.remove(event.player.uniqueId)
+        NaturalHealthRegenCooldowns.clear(event.player.uniqueId)
+    }
 
     @Awake(LifeCycle.ACTIVE)
     fun start() { task = submit(period = 5) { tick() } }
@@ -51,12 +104,13 @@ object BodyHealthManager {
     @Awake(LifeCycle.DISABLE)
     fun stop() {
         task?.cancel()
+        NaturalHealthRegenCooldowns.clearAll()
+        pendingHealthBeforeDamage.clear()
         Bukkit.getOnlinePlayers().forEach { player ->
             restoreLights(player)
             modifier(player, Attribute.MAX_HEALTH, hpKey, 0.0)
             modifier(player, Attribute.MOVEMENT_SPEED, speedKey, 0.0)
         }
-        moved.clear(); sprinted.clear()
     }
 
     fun reset(player: Player) {
@@ -68,12 +122,12 @@ object BodyHealthManager {
         modifier(player, Attribute.MAX_HEALTH, hpKey, 0.0)
         modifier(player, Attribute.MOVEMENT_SPEED, speedKey, 0.0)
         restoreLights(player)
-        moved.remove(player.uniqueId); sprinted.remove(player.uniqueId)
     }
 
     fun syncMaxima(player: Player, body: PlayerBodyHealth) {
         body.parts.values.forEach { part ->
-            val max = AttributeManager.getAttributeValue(player, "toughness_${part.id.lowercase()}_max").coerceAtLeast(.001)
+            val base = AttributeManager.getAttributeValue(player, "toughness_${part.id.lowercase()}_max")
+            val max = part.maximumAfterSurgery(base)
             // Destroyed parts must stay at zero: resize() re-derives toughness from the old ratio.
             if (max != part.maxToughness) {
                 if (part.destroyed) {
@@ -82,7 +136,11 @@ object BodyHealthManager {
                 } else part.resize(max)
             }
         }
-        val max = AttributeManager.getAttributeValue(player, "water_max").coerceAtLeast(.001)
+        body.normalize()
+        // During startup/reload an unregistered attribute reads as zero.
+        val max = if (AttributeManager.attributeExists("water_max"))
+            AttributeManager.getAttributeValue(player, "water_max").takeIf { it.isFinite() && it > 0.0 } ?: body.maxWater
+        else body.maxWater
         if (max != body.maxWater) {
             body.water = body.water / body.maxWater.coerceAtLeast(.001) * max
             body.maxWater = max
@@ -105,11 +163,13 @@ object BodyHealthManager {
         val hpDamage = weights.entries.sumOf { (id, weight) ->
             damage * weight * (1.0 - (body.parts[id]?.percentage ?: 0.0).coerceAtMost(.75))
         }
+        val toughnessSource = if (weights.size > 1) ToughnessDamageSource.DISTRIBUTED
+            else ToughnessDamageSource.DIRECT
         weights.forEach { (id, weight) ->
             val amount = damage * weight
             val part = body.parts[id]
             if (amount > 10 && part?.effects?.containsKey(WOUND) == true) body.applyEffect(id, MAJOR_BLEED)
-            body.damageToughness(id, amount)
+            body.damageToughness(id, amount, toughnessSource)
         }
         // Preserve the post-armor result exactly; do not run armor's nonlinear formula twice.
         event.setDamage(EntityDamageEvent.DamageModifier.BASE, hpDamage)
@@ -123,12 +183,8 @@ object BodyHealthManager {
     fun distribution(event: EntityDamageEvent, player: Player): Map<String, Double> {
         val custom = settings.getConfigurationSection("damage-distribution.${event.cause.name}")
         if (custom != null) {
-            val weights = custom.getKeys(false).mapNotNull { id ->
-                val value = custom.getDouble(id)
-                if (id.uppercase() in BodyParts.defaults && value.isFinite() && value > 0) id.uppercase() to value else null
-            }.toMap()
-            val total = weights.values.sum()
-            if (total > 0) return weights.mapValues { it.value / total }
+            val weights = relocationWeights(custom.getKeys(false).associateWith { custom.getDouble(it) })
+            if (weights.isNotEmpty()) return weights
         }
         val gunPoint = player.getMetadata("chotentech_body_hit").firstOrNull()?.value() as? Location
         if (gunPoint != null) return mapOf(hitPart(player, gunPoint) to 1.0)
@@ -145,20 +201,31 @@ object BodyHealthManager {
         return mapOf("BODY" to 1.0)
     }
 
+    /**
+     * `damage-distribution` 配置项 → 部位 → 伤害倍率。
+     *
+     * 与旧版按总权重归一化不同，这里的值直接作为倍率：部位承受的伤害 = 原始伤害 × 倍率，
+     * 总和可以大于 1（例如 FALL 的 0.1 + 0.2 + 3.5 + 3.5 = 7.3，10 点摔落伤害 → 左右腿各 35、胃 2、身体 1）。
+     * `0`、负数和非有限值忽略，未识别的部位名也忽略。
+     */
+    fun relocationWeights(raw: Map<String, Double>): Map<String, Double> = raw.mapNotNull { (id, value) ->
+        val partId = id.uppercase()
+        if (partId in BodyParts.defaults && value.isFinite() && value > 0.0) partId to value else null
+    }.toMap()
+
     /** Height normalized to the current pose; lateral sides follow the victim's yaw. */
-    fun hitPart(target: LivingEntity, point: Location): String {
+    fun hitPart(target: LivingEntity, point: Location): String = hitRegion(target, point).part
+
+    fun hitRegion(target: LivingEntity, point: Location): BodyHitRegion {
         val box = target.boundingBox
         val height = (point.y - box.minY) / box.height.coerceAtLeast(.1)
-        val delta = point.toVector().subtract(target.location.toVector())
-        val yaw = Math.toRadians(target.location.yaw.toDouble())
-        val side = delta.x * cos(yaw) + delta.z * kotlin.math.sin(yaw)
-        return when {
-            height >= .80 -> "HEAD"
-            height < .40 -> if (side < 0) "RLEG" else "LLEG"
-            kotlin.math.abs(side) > .20 -> if (side < 0) "RARM" else "LARM"
-            height < .58 -> "STOMACH"
-            else -> "BODY"
-        }
+        val origin = target.location
+        val yaw = Math.toRadians(origin.yaw.toDouble())
+        val dx = point.x - origin.x
+        val dz = point.z - origin.z
+        val c = cos(yaw)
+        val s = kotlin.math.sin(yaw)
+        return BodyHitRegion.resolve(height, dx * c + dz * s, dz * c - dx * s)
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -181,15 +248,9 @@ object BodyHealthManager {
         if (event.isSprinting && event.player.getData()?.bodyHealth?.let { sprintBlocked(it) } == true) event.isCancelled = true
     }
 
-    @SubscribeEvent(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    fun move(event: PlayerMoveEvent) {
-        if (!event.hasExplicitlyChangedPosition()) return
-        moved.add(event.player.uniqueId)
-        if (event.player.isSprinting) sprinted.add(event.player.uniqueId)
-    }
-
     @SubscribeEvent(ignoreCancelled = true)
     fun jump(event: com.destroystokyo.paper.event.player.PlayerJumpEvent) {
+        if (event.player.gameMode == GameMode.CREATIVE || event.player.gameMode == GameMode.SPECTATOR) return
         val body = event.player.getData()?.bodyHealth ?: return
         if (BleedoutManager.isShocked(event.player.uniqueId)) return
         legStrain(event.player, body, true)
@@ -228,6 +289,19 @@ object BodyHealthManager {
         }
     }
 
+    /**
+     * 每秒韧性恢复：`toughness_regen` 是总量，平分给所有**未损毁**部位；
+     * 每个部位再叠加自己的 `toughness_<部位>_regen`（同样只在该部位未损毁时生效）。
+     * 损毁部位一律不参与，也不占用平分的份额（见 [PlayerBodyHealth.regenToughness]）。
+     */
+    private fun applyToughnessRegen(player: Player, body: PlayerBodyHealth) {
+        val multiplier = AttributeManager.getAttributeValue(player, "toughness_regen_multiplier")
+        val total = AttributeManager.getAttributeValue(player, "toughness_regen") * multiplier
+        body.regenToughness(total) { id ->
+            partRegenIds[id]?.let { AttributeManager.getAttributeValue(player, it) * multiplier } ?: 0.0
+        }
+    }
+
     private fun tick() {
         for (player in Bukkit.getOnlinePlayers()) {
             // 单个玩家出错不能打断整轮：tickPlayer 里会碰传送 / 音效 / 假光源 / 属性读写，
@@ -241,19 +315,31 @@ object BodyHealthManager {
     }
 
     private fun tickPlayer(player: Player) {
-        if (player.isDead || player.gameMode in setOf(GameMode.CREATIVE, GameMode.SPECTATOR)) return
+        if (player.isDead || ProfileListener.pendingSelection.containsKey(player.uniqueId.toString())) return
         val data = playerDataMap[player.uniqueId.toString()] ?: return
         val body = data.bodyHealth
+        val bypassBodyTick = player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR
+        val unlimitedWater = bypassBodyTick || isSafeWorld(player) || isInBaseRegion(player)
         body.normalize()
-        // Existing non-localized effects become head effects; legacy fractures are mapped to legs.
-        if (data.statusEffects.isNotEmpty()) {
-            data.statusEffects.toList().forEach { effect ->
-                val ids = if (effect.type == FRACTURE) listOf("LLEG", "RLEG") else listOf("HEAD")
-                ids.forEach { body.applyEffect(it, effect.type, effect.level, effect.remainingDuration) }
+            // Legacy non-dehydration effects become head effects; dehydration belongs on the stomach.
+            if (data.statusEffects.isNotEmpty()) {
+                data.statusEffects.toList().forEach { effect ->
+                    when (effect.type) {
+                        DEHYDRATION, SEVERE_DEHYDRATION -> body.applyEffect(BodyParts.STOMACH, effect.type, effect.level, effect.remainingDuration)
+                        FRACTURE -> listOf(BodyParts.LLEG, BodyParts.RLEG).forEach {
+                            body.applyEffect(it, effect.type, effect.level, effect.remainingDuration)
+                        }
+                        else -> body.applyEffect(BodyParts.HEAD, effect.type, effect.level, effect.remainingDuration)
+                    }
+                }
+                data.statusEffects.clear()
             }
-            data.statusEffects.clear()
-        }
         syncMaxima(player, body)
+        if (unlimitedWater) {
+            body.water = body.maxWater
+            dehydration(player, body)
+        }
+        if (bypassBodyTick) return
         if (BleedoutManager.isShocked(player.uniqueId)) {
             restoreLights(player)
             return
@@ -268,11 +354,14 @@ object BodyHealthManager {
             // Bleeding only drains the part that already carries it; the effect is never
             // re-applied here, so a bleed-out tick cannot spread itself across the body.
             if (fiveSeconds) {
-                if (part.effects.containsKey(MINOR_BLEED)) body.damageToughness(part.id, .6)
-                if (part.effects.containsKey(MAJOR_BLEED)) body.damageToughness(part.id, 1.0)
+                if (part.effects.containsKey(MINOR_BLEED))
+                    body.damageToughness(part.id, .6, ToughnessDamageSource.BLEEDING)
+                if (part.effects.containsKey(MAJOR_BLEED))
+                    body.damageToughness(part.id, 1.0, ToughnessDamageSource.BLEEDING)
             }
         }
         if (second) {
+            if (!unlimitedWater) body.water = (body.water - 0.1).coerceAtLeast(0.0)
             for (effect in body.parts.getValue("HEAD").effects.values.toList()) {
                 when (effect.type) {
                     SANITY_REGEN -> helper.addSanity(effect.level * .2)
@@ -290,49 +379,56 @@ object BodyHealthManager {
                 legStrain(player, body, false)
                 woundBleed(body, "wound.sprint-bleed-chance", .05)
             }
+            applyToughnessRegen(player, body)
         }
-        if (fiveSeconds) {
-            if (moved.remove(player.uniqueId)) {
-                body.water = (body.water - if (sprinted.remove(player.uniqueId))
-                    settings.getDouble("water.sprint-consumption", 1.0) else settings.getDouble("water.walk-consumption", .5)).coerceAtLeast(0.0)
-            }
-            if (body.parts.getValue("STOMACH").destroyed) {
-                data.customHunger = (data.customHunger - 2.5).coerceAtLeast(0.0)
-                body.water = (body.water - 1.0).coerceAtLeast(0.0)
-            }
+        if (fiveSeconds && body.parts.getValue("STOMACH").destroyed) {
+            data.customHunger = (data.customHunger - 2.5).coerceAtLeast(0.0)
         }
-        dehydration(player, body)
+        if (!unlimitedWater) dehydration(player, body)
         syncPenalties(player, body, 5)
         visuals(player, body)
     }
 
     private fun dehydration(player: Player, body: PlayerBodyHealth) {
-        val head = body.parts.getValue("HEAD")
+        val head = body.parts.getValue(BodyParts.HEAD)
+        val stomach = body.parts.getValue(BodyParts.STOMACH)
         if (body.water > 0) {
             body.dehydrationTicks = 0
+            // Also clean pre-migration saves while preserving the current location rule.
             head.effects.remove(DEHYDRATION); head.effects.remove(SEVERE_DEHYDRATION)
+            stomach.effects.remove(DEHYDRATION); stomach.effects.remove(SEVERE_DEHYDRATION)
             return
         }
         body.dehydrationTicks += 5
         val severe = body.dehydrationTicks > 3600
-        head.effects.remove(if (severe) DEHYDRATION else SEVERE_DEHYDRATION)
+        head.effects.remove(DEHYDRATION); head.effects.remove(SEVERE_DEHYDRATION)
+        stomach.effects.remove(if (severe) DEHYDRATION else SEVERE_DEHYDRATION)
         val type = if (severe) SEVERE_DEHYDRATION else DEHYDRATION
         // applyEffect 每次都会 new PlayerStatusEffect 并写 map，而这里是每 5 tick 一次。
         // 效果已经在身上时不必重复构造（原实现是无条件重写一遍）。
-        if (head.effects[type] == null) body.applyEffect("HEAD", type)
-        if (severe && (head.destroyed || body.parts.getValue("BODY").destroyed)) {
+        if (stomach.effects[type] == null) body.applyEffect(BodyParts.STOMACH, type)
+        if (severe && (head.destroyed || body.parts.getValue(BodyParts.BODY).destroyed)) {
             BleedoutManager.forceDeath(player)
-        } else if (severe && (body.dehydrationTicks - 3600) % 100 == 0) trueDamage(player, 4.0)
-        else if (!severe && body.dehydrationTicks % 40 == 0) trueDamage(player, 2.0)
+            return
+        } else if (severe && (body.dehydrationTicks - 3600) % 100 == 0) body.damageToughness(BodyParts.STOMACH, 4.0)
+        else if (!severe && body.dehydrationTicks % 40 == 0) body.damageToughness(BodyParts.STOMACH, 2.0)
+
+        if (severe && body.dehydrationTicks % 100 == 0) {
+            applyDirectHealthLoss(player, 2.0)
+        }
     }
 
     /** No armor or toughness, but ordinary lethal true damage still enters the downed stages. */
     fun trueDamage(player: Player, amount: Double) {
-        if (player.isDead || BleedoutManager.isShocked(player.uniqueId) || amount <= 0) return
+        if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) return
+        if (player.isDead || BleedoutManager.isShocked(player.uniqueId) || !amount.isFinite() || amount <= 0) return
         if (BleedoutManager.isDowned(player.uniqueId)) {
             BleedoutManager.damageDowned(player)
-        } else if (player.health <= amount) BleedoutManager.enterBleedout(player)
-        else player.health -= amount
+        } else if (player.health <= amount) {
+            val before = player.health
+            BleedoutManager.enterBleedout(player)
+            recordHealthLoss(player, before, player.health)
+        } else applyDirectHealthLoss(player, amount)
     }
 
     fun syncPenalties(player: Player, body: PlayerBodyHealth, elapsedTicks: Int = 0) {
@@ -353,13 +449,15 @@ object BodyHealthManager {
         if (penetrations > 0) healthPenalty += when (penetrations) { 1 -> .08; 2 -> .12; else -> .16 }
         if (body.hasEffect(SHOCK_SEQUELA)) healthPenalty += .20
         var speedPenalty = 0.0
+        val painReliefLevel = body.effectLevel(PAIN_RELIEF)
+        val injuryPenaltyImmune = painReliefLevel > 0
+        val painMultiplier = painReliefPenaltyMultiplier(painReliefLevel)
         for (id in listOf("LLEG", "RLEG")) {
             val part = body.parts.getValue(id)
-            // Pain relief suppresses fracture effects; destruction still slows movement.
             speedPenalty += when {
-                part.destroyed -> .20
-                part.effects.containsKey(FRACTURE) && !body.hasEffect(PAIN_RELIEF) -> .15
-                part.effects.containsKey(PAIN) && !body.hasEffect(PAIN_RELIEF) -> painLegSpeedPenalty()
+                !injuryPenaltyImmune && part.destroyed -> .20
+                !injuryPenaltyImmune && part.effects.containsKey(FRACTURE) -> .15
+                part.effects.containsKey(PAIN) -> painLegSpeedPenalty() * painMultiplier
                 else -> 0.0
             }
         }
@@ -432,6 +530,5 @@ object BodyHealthManager {
     @SubscribeEvent
     fun quit(event: PlayerQuitEvent) {
         restoreLights(event.player)
-        moved.remove(event.player.uniqueId); sprinted.remove(event.player.uniqueId)
     }
 }

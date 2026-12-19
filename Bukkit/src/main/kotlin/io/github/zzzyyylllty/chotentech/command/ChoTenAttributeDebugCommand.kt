@@ -118,9 +118,11 @@ object ChoTenAttributeDebugCommand {
 
         // 身体状态
         add("body",
-            "max_sanity", "sanity_regeneration", "max_darkness",
+            "max_sanity", "max_darkness",
             "toughness_head_max", "toughness_body_max", "toughness_stomach_max",
-            "toughness_larm_max", "toughness_rarm_max", "toughness_lleg_max", "toughness_rleg_max", "water_max"
+            "toughness_larm_max", "toughness_rarm_max", "toughness_lleg_max", "toughness_rleg_max", "water_max",
+            "toughness_head_regen", "toughness_body_regen", "toughness_stomach_regen",
+            "toughness_larm_regen", "toughness_rarm_regen", "toughness_lleg_regen", "toughness_rleg_regen"
         )
 
         // 饥饿系统
@@ -130,7 +132,9 @@ object ChoTenAttributeDebugCommand {
 
         // 恢复
         add("regen",
-            "stamina_regen_multiplier", "health_regen_multiplier"
+            "stamina_regen", "stamina_regen_multiplier", "hand_stamina_regen", "hand_stamina_regen_multiplier",
+            "health_regen", "health_regen_multiplier", "natural_health_regen",
+            "sanity_regen", "sanity_regen_multiplier", "toughness_regen", "toughness_regen_multiplier"
         )
 
         map

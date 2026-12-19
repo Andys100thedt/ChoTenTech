@@ -1,5 +1,6 @@
 package io.github.zzzyyylllty.chotentech.feature.gun
 
+import io.github.zzzyyylllty.chotentech.data.BodyHitRegion
 import io.github.zzzyyylllty.chotentech.util.devLog
 import io.github.zzzyyylllty.chotentech.util.minimessage.legacyToMiniMessage
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
@@ -121,16 +122,26 @@ object ArmorManager {
         }
     }
 
-    fun covers(piece: ArmorPiece, part: String): Boolean {
-        val wanted = expandPart(part)
-        if (wanted.isEmpty()) return false
-        // 现在由 `ArmorData.partConfigured` 明确区分「没写 part」与「显式写了 part: [BODY]」，
-        // 不再靠「值恰好等于 [BODY]」来猜：那种猜测会让显式 `part: [BODY]`（想当护胸用）
-        // 被静默当成「未配置」而按装备槽判定。
-        if (!piece.data.partConfigured) return slotCovers(piece.slot, part)
-        val declared = piece.data.part.flatMap { expandPart(it.uppercase()) }.toSet()
-        return wanted.any { it in declared }
+    private val regionIds = BodyHitRegion.values().associateWith {
+        when (it) {
+            BodyHitRegion.LEFT_ARM, BodyHitRegion.RIGHT_ARM,
+            BodyHitRegion.LEFT_LEG, BodyHitRegion.RIGHT_LEG -> it.part
+            else -> it.name
+        }
     }
+
+    internal fun matchesRegion(parts: List<String>, region: BodyHitRegion): Boolean =
+        parts.any { raw ->
+            val id = raw.trim().uppercase()
+            id == regionIds.getValue(region) || id == region.displayName || region.part in expandPart(id)
+        }
+
+    fun covers(piece: ArmorPiece, region: BodyHitRegion): Boolean =
+        if (piece.data.partConfigured) matchesRegion(piece.data.part, region)
+        else slotCovers(piece.slot, region.part)
+
+    fun covers(piece: ArmorPiece, part: String): Boolean =
+        BodyHitRegion.values().any { matchesRegion(listOf(part), it) && covers(piece, it) }
 
     fun material(name: String): ArmorMaterial {
         val key = name.trim().uppercase().ifEmpty { "IRON" }
@@ -164,8 +175,8 @@ object ArmorManager {
         crit: Boolean,
         preloaded: List<ArmorPiece>? = null,
     ): Mitigation {
-        val part = hitPart(target, hitPoint)
-        val covered = (preloaded ?: pieces(target)).filter { covers(it, part) && it.durability > 0.0 }
+        val region = io.github.zzzyyylllty.chotentech.function.body.BodyHealthManager.hitRegion(target, hitPoint)
+        val covered = (preloaded ?: pieces(target)).filter { covers(it, region) && it.durability > 0.0 }
         if (covered.isEmpty()) {
             return Mitigation(raw, true, Double.POSITIVE_INFINITY, 0.0, false, emptyList())
         }

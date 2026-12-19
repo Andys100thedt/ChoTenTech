@@ -1,0 +1,110 @@
+# 原木再生配置 — 所有原版原木
+oak_log:
+  block: oak_log
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: oak_log
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'
+
+spruce_log:
+  block: spruce_log
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: spruce_log
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'
+
+birch_log:
+  block: birch_log
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: birch_log
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'
+
+jungle_log:
+  block: jungle_log
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: jungle_log
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'
+
+acacia_log:
+  block: acacia_log
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: acacia_log
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'
+
+dark_oak_log:
+  block: dark_oak_log
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: dark_oak_log
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'
+
+mangrove_log:
+  block: mangrove_log
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: mangrove_log
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'
+
+cherry_log:
+  block: cherry_log
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: cherry_log
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'
+
+crimson_stem:
+  block: crimson_stem
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: crimson_stem
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'
+
+warped_stem:
+  block: warped_stem
+  period: 20
+  strength: 40
+  category: WOOD
+  items:
+    - item: warped_stem
+    - item: sertraline:stick
+      amount: 'random 1 to 2'
+      condition: 'check random 1 to 2 == 1'

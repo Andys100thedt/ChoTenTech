@@ -73,6 +73,7 @@ object BleedoutManager {
     )
 
     fun isDowned(uuid: UUID): Boolean = Bukkit.getPlayer(uuid)?.getData()?.bodyHealth?.downPhase != null
+    fun isPendingDeath(uuid: UUID): Boolean = uuid in pendingDeath
     fun getDownState(uuid: UUID): DownState? = downedPlayers[uuid]
     fun isShocked(uuid: UUID): Boolean = Bukkit.getPlayer(uuid)?.getData()?.bodyHealth?.downPhase == "SHOCK"
 
@@ -115,6 +116,7 @@ object BleedoutManager {
 
 
     fun enterBleedout(player: Player) {
+        if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) return
         if (!config.getBoolean("bleedout.enabled", true)) { forceDeath(player); return }
         val uuid = player.uniqueId
         if (downedPlayers.containsKey(uuid) || pendingDeath.contains(uuid)) return
@@ -316,6 +318,15 @@ object BleedoutManager {
 
     private fun tick() {
         for (player in Bukkit.getOnlinePlayers()) {
+            if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) {
+                val body = player.getData()?.bodyHealth
+                if (downedPlayers.containsKey(player.uniqueId)) cleanupState(player.uniqueId)
+                if (body?.downPhase != null) {
+                    body.downPhase = null
+                    body.downTicks = 0
+                }
+                continue
+            }
             val oldState = downedPlayers[player.uniqueId]
             if (oldState != null && oldState.body !== player.getData()?.bodyHealth) cleanupState(player.uniqueId, false)
             if (player.isDead || downedPlayers.containsKey(player.uniqueId)) continue

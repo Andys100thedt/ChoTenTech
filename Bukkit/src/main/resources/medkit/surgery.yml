@@ -23,3 +23,30 @@ knife_surgical:
 
   # 移除对应部位 debuff 所需的独立耐久（不占用 durabilitycost）
   removedebuff: {}
+
+begin_surgical_kit:
+  durabilitycost: 1
+  cost: {food: 8, san: 0, water: 8}
+  time: {pre: 3, per: 12, post: 2}
+  cancellable: false
+  moveable: false
+  jumpable: false
+  # 修复点数与上限扣减由对应手术包的规则定义。
+
+liminal_surgical_kit:
+  durabilitycost: 1
+  cost: {food: 10, san: 0, water: 10}
+  time: {pre: 3, per: 16, post: 2}
+  cancellable: false
+  moveable: false
+  jumpable: false
+  # 修复点数与上限扣减由对应手术包的规则定义。
+
+ame_surgical_kit:
+  durabilitycost: 1
+  cost: {food: 6, san: 0, water: 6}
+  time: {pre: 3, per: 8, post: 2}
+  cancellable: false
+  moveable: false
+  jumpable: false
+  # 修复点数与上限扣减由对应手术包的规则定义。

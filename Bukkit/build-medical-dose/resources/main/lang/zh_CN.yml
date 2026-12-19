@@ -1,0 +1,247 @@
+Enable: "正在启动 Quetiapine..."
+Disable: "正在关闭 Quetiapine..."
+WelcomeSeries: "Liminal Skyline 系列插件"
+DesignBy: "插件由 {0} 设计"
+SpecialThanks: "特别鸣谢列表: {0}"
+PoweredBy: "Powered By {0}"
+Welcome1: "> 感谢您选择 富马酸喹硫平 Quetiapine 等级系统."
+Welcome2: "> 当前版本为 {0} {1}, 服务器版本 {2}"
+Welcome3: "> 作者GitHub页面: {0}"
+Welcome4: "> 项目GitHub页面: {0}"
+Welcome5: "> 用户文档页面: {0}"
+Collapsed: "[已折叠]"
+PremiumVersionWelcome: " *** 正在运行付费版本，感谢您对 quetiapine 的支持! *** "
+PremiumVersion: "付费版 (Premium)"
+FreeVersion: "免费版 (Free)"
+Player_Only_Command: "<#E08A98>本指令只能由玩家执行!"
+Player_Not_Exist: "<#E08A98>玩家不存在!"
+Level_Not_Exist: "<#E08A98>等级不存在!"
+PlayerData_Browse_Title: "<#ececc6>=== 玩家 {0} 的数据 ==="
+PlayerData_Browse_Section: "<#c6e6ec>  {0} <#A9B4C3>== <#c9d9cf>{1}"
+PlayerData_Browse_Empty: "<#cf6e6e>  无任何数据."
+PlayerData_Clear: "玩家数据已全部清除: <#EFDF8F>{0} <#A9B4C3>- <#84D1CB>* <#A9B4C3>= <#6E7A8C>null"
+PlayerData_Fetch: "玩家数据已获取: <#EFDF8F>{0} <#A9B4C3>- <#84D1CB>{1} <#A9B4C3>== <#8FD4A6>{2}"
+PlayerData_Modify: "玩家数据已修改: <#EFDF8F>{0} <#A9B4C3>- <#84D1CB>{1} <#A9B4C3>= <#8FD4A6>{2}"
+PlayerData_Remove: "玩家数据已删除: <#EFDF8F>{0} <#A9B4C3>- <#84D1CB>{1} <#A9B4C3>= <#6E7A8C>null"
+PlayerCooldown_Clear: "玩家冷却已全部清除: <#EFDF8F>{0} <#A9B4C3>- <#84D1CB>cooldown.* <#A9B4C3>= <#6E7A8C>null"
+PlayerCooldown_Modify: "玩家冷却已修改: <#EFDF8F>{0} <#A9B4C3>- <#84D1CB>cooldown.{1} <#A9B4C3>= <#8FD4A6>{2}"
+PlayerCooldown_Remove: "玩家冷却已删除: <#EFDF8F>{0} <#A9B4C3>- <#84D1CB>cooldown.{1} <#A9B4C3>= <#6E7A8C>null"
+PlayerCooldown_Fetch: "玩家冷却已获取: <#EFDF8F>{0} <#A9B4C3>- <#84D1CB>cooldown.{1} <#A9B4C3>== <#8FD4A6>{2}"
+PlayerLevel_Modify_Console: "<#A9B4C3>玩家 <#bae8d9>{0}</#bae8d9> 的 <#bae8d9>{1}</#bae8d9> 等级已修改为 <#bae8d9>{2}</#bae8d9>"
+PlayerLevel_Modify_Player: "<#A9B4C3>您的 <#bae8d9>{0}</#bae8d9> 等级已修改为 <#bae8d9>{1}</#bae8d9>"
+PlayerLevel_Reset_Console: "<#A9B4C3>玩家 <#bae8d9>{0}</#bae8d9> 的 <#bae8d9>{1}</#bae8d9> 等级已重设为 <#bae8d9>{2}</#bae8d9>"
+PlayerLevel_Reset_Player: "<#A9B4C3>您的 <#bae8d9>{0}</#bae8d9> 等级已重设为 <#bae8d9>{1}</#bae8d9>"
+PlayerExp_Modify_Console: "<#A9B4C3>玩家 <#bae8d9>{0}</#bae8d9> 的 <#bae8d9>{1}</#bae8d9> 经验已修改为 <#bae8d9>{2}</#bae8d9>"
+PlayerExp_Modify_Player: "<#A9B4C3>您的 <#bae8d9>{0}</#bae8d9> 经验已修改为 <#bae8d9>{1}</#bae8d9>"
+PlayerExp_Add_Console: "<#A9B4C3>玩家 <#bae8d9>{0}</#bae8d9> 的 <#bae8d9>{1}</#bae8d9> 经验已增加 <#bae8d9>{2}</#bae8d9>"
+PlayerExp_Add_Player: "<#A9B4C3>您的 <#bae8d9>{0}</#bae8d9> 经验已增加 <#bae8d9>{1}</#bae8d9>"
+PlayerExp_Remove_Console: "<#A9B4C3>玩家 <#bae8d9>{0}</#bae8d9> 的 <#bae8d9>{1}</#bae8d9> 经验已减少 <#bae8d9>{2}</#bae8d9>"
+PlayerExp_Remove_Player: "<#A9B4C3>您的 <#bae8d9>{0}</#bae8d9> 经验已减少 <#bae8d9>{1}</#bae8d9>"
+PlayerExp_Reset_Console: "<#A9B4C3>玩家 <#bae8d9>{0}</#bae8d9> 的 <#bae8d9>{1}</#bae8d9> 经验已重设为 <#bae8d9>{2}</#bae8d9>"
+PlayerExp_Reset_Player: "<#A9B4C3>您的 <#bae8d9>{0}</#bae8d9> 经验已重设为 <#bae8d9>{1}</#bae8d9>"
+Operation_Cancelled: "<#DFBD7C>操作中止，这可能是因为事件被其他插件取消导致。"
+
+Command_Error_Player_Not_Found: <#E08A98>玩家 <#EFDF8F>{0}</#EFDF8F> 未找到或不在线。
+Command_Error_Invalid_Value: <#E08A98>无效的值：<#EFDF8F>{0}</#EFDF8F>
+Command_Error_Invalid_Type: <#E08A98>无效的类型：<#EFDF8F>{0}</#EFDF8F>，可选值：ADD/PERCENT/MULTIPLY
+Command_Manage_Remove_Attempt: <#EFDF8F>尝试移除 <#84D1CB>{1}</#84D1CB> 的修饰符：<#E08A98>{0}</#E08A98>
+Command_Manage_Update_Success: <#8FD4A6>成功更新 <#EFDF8F>{0}</#EFDF8F> 的属性。
+Command_Manage_List_Header: <#DFBD7C>--- <#EFDF8F>{0}</#EFDF8F> 的属性列表 ---
+Command_Manage_List_Empty: <#A9B4C3>无修饰符。
+Command_Manage_List_Item: "<#A9B4C3>- <#84D1CB>{0}</#84D1CB> 值: <#F2F5FA>{1}</#F2F5FA> 类型: <#EFDF8F>{2}</#EFDF8F> <#6E7A8C>{3}</#6E7A8C>"
+Command_Manage_Clear_Success: <#8FD4A6>成功清除 <#EFDF8F>{0}</#EFDF8F> 的所有修饰符。
+Command_Debug_Show_Header: <#DFBD7C>--- 属性调试信息 ---
+Command_Debug_Show_Item: "<#A9B4C3>{0}<#A9B4C3>: <#F2F5FA>{1}</#F2F5FA>"
+Command_Debug_Show_Category_Header: "<#DFBD7C>--- {0} ({1}) ---"
+Command_Debug_Show_Empty: "<#EFDF8F>该分类下无属性或分类不存在"
+Command_Debug_Show_EmptyAll: "<#EFDF8F>该玩家无任何属性数据"
+Command_Debug_Categories_Header: "<#DFBD7C>===== 属性分类 ====="
+Command_Debug_Categories_Item: <#EFDF8F>{0}</#EFDF8F><#A9B4C3> — {1} ({2} 个属性)
+Dodge_Triggered: <#84D1CB>闪避！
+Block_Triggered: <#8FD4A6>格挡！
+
+# : : : : :  属性名称 : : : : :
+Attribute_max_health_Name: 生命上限
+Attribute_max_absorption_Name: 伤害吸收上限
+Attribute_movement_speed_Name: 移动速度
+Attribute_attack_damage_Name: 攻击力
+Attribute_attack_speed_Name: 攻击速度
+Attribute_armor_Name: 护甲值
+Attribute_armor_toughness_Name: 护甲韧性
+Attribute_attack_knockback_Name: 攻击击退
+Attribute_knockback_resistance_Name: 击退抗性
+Attribute_luck_Name: 幸运
+Attribute_fall_damage_multiplier_Name: 跌落伤害倍率
+Attribute_burning_time_Name: 燃烧时间
+Attribute_explosion_knockback_resistance_Name: 爆炸击退抗性
+Attribute_mining_efficiency_Name: 挖掘效率
+Attribute_movement_efficiency_Name: 移动效率
+Attribute_oxygen_bonus_Name: 氧气加成
+Attribute_player_block_break_speed_Name: 方块破坏速度
+Attribute_player_block_interaction_range_Name: 方块交互距离
+Attribute_player_entity_interaction_range_Name: 实体交互距离
+Attribute_player_submerged_mining_speed_Name: 水下挖掘速度
+Attribute_player_mining_speed_Name: 挖掘速度
+Attribute_gravity_Name: 重力
+Attribute_safe_fall_distance_Name: 安全跌落距离
+Attribute_scale_Name: 缩放
+Attribute_step_height_Name: 台阶高度
+Attribute_spawn_reinforcements_Name: 僵尸增援概率
+Attribute_max_sanity_Name: 精神上限
+Attribute_sanity_regeneration_Name: 精神回复
+Attribute_max_darkness_Name: 阴暗上限
+Attribute_max_custom_hunger_Name: 饱食度上限
+Attribute_max_custom_saturation_Name: 饱和度上限
+Attribute_defense_Name: 综合防御
+Attribute_crit_chance_Name: 暴击率
+Attribute_crit_damage_Name: 暴击伤害
+Attribute_lifesteal_Name: 生命偷取
+Attribute_dodge_chance_Name: 闪避率
+Attribute_block_chance_Name: 格挡概率
+Attribute_block_defense_Name: 格挡防御
+Attribute_block_defense_percent_Name: 格挡防御百分比
+Attribute_ranged_damage_Name: 远程伤害
+Attribute_magic_attack_damage_Name: 魔法攻击伤害
+Attribute_magic_damage_Name: 魔法伤害
+Attribute_fire_attack_damage_Name: 火焰攻击伤害
+Attribute_fire_attack_chance_Name: 火焰攻击几率
+Attribute_physical_extra_damage_Name: 物理伤害加成
+Attribute_ranged_extra_damage_Name: 远程伤害加成
+Attribute_magic_extra_damage_Name: 魔法伤害加成
+Attribute_fire_extra_damage_Name: 火焰伤害加成
+Attribute_physical_damage_reduction_Name: 物理伤害减免
+Attribute_ranged_damage_reduction_Name: 远程伤害减免
+Attribute_bow_extra_damage_Name: 弓伤害加成
+Attribute_crossbow_extra_damage_Name: 弩伤害加成
+Attribute_bow_damage_reduction_Name: 弓伤害减免
+Attribute_crossbow_damage_reduction_Name: 弩伤害减免
+Attribute_magic_damage_reduction_Name: 魔法伤害减免
+Attribute_fire_damage_reduction_Name: 火焰伤害减免
+Attribute_all_damage_reduction_Name: 全伤害减免
+Attribute_physical_defense_Name: 物理防御
+Attribute_physical_damage_Name: 物理伤害
+Attribute_burn_defense_Name: 灼烧防御
+Attribute_burn_extra_damage_Name: 灼烧伤害加成
+Attribute_burn_damage_Name: 灼烧伤害
+Attribute_frost_defense_Name: 霜寒防御
+Attribute_frost_extra_damage_Name: 霜寒伤害加成
+Attribute_frost_damage_Name: 霜寒伤害
+Attribute_shock_defense_Name: 电击防御
+Attribute_shock_extra_damage_Name: 电击伤害加成
+Attribute_shock_damage_Name: 电击伤害
+Attribute_psychic_defense_Name: 精神防御
+Attribute_psychic_extra_damage_Name: 精神伤害加成
+Attribute_psychic_damage_Name: 精神伤害
+Attribute_erosion_defense_Name: 侵蚀防御
+Attribute_erosion_extra_damage_Name: 侵蚀伤害加成
+Attribute_erosion_damage_Name: 侵蚀伤害
+Attribute_decay_defense_Name: 衰退防御
+Attribute_decay_extra_damage_Name: 衰退伤害加成
+Attribute_decay_damage_Name: 衰退伤害
+Attribute_stamina_regen_Name: 体力回复倍率
+Attribute_health_regen_multiplier_Name: 生命回复倍率
+Attribute_natural_health_regen_Name: 自然生命恢复
+Attribute_toughness_regen_Name: 韧性恢复
+Attribute_toughness_head_regen_Name: 头部韧性恢复
+Attribute_toughness_body_regen_Name: 身体韧性恢复
+Attribute_toughness_stomach_regen_Name: 胃部韧性恢复
+Attribute_toughness_larm_regen_Name: 左臂韧性恢复
+Attribute_toughness_rarm_regen_Name: 右臂韧性恢复
+Attribute_toughness_lleg_regen_Name: 左腿韧性恢复
+Attribute_toughness_rleg_regen_Name: 右腿韧性恢复
+Attribute_deny_move_Name: 禁止移动
+Attribute_spear_charge_level_Name: 长矛穿刺强度
+Attribute_spear_charge_speed_Name: 长矛冲锋速度
+
+# : : : : :  属性描述 : : : : :
+Attribute_max_health_Description: 最大生命值
+Attribute_max_absorption_Description: 伤害吸收上限
+Attribute_movement_speed_Description: 移动速度
+Attribute_attack_damage_Description: 近战攻击基础伤害
+Attribute_attack_speed_Description: 攻击速度
+Attribute_armor_Description: 护甲防御
+Attribute_armor_toughness_Description: 护甲韧性
+Attribute_attack_knockback_Description: 攻击击退距离
+Attribute_knockback_resistance_Description: 击退抗性
+Attribute_luck_Description: 幸运值
+Attribute_fall_damage_multiplier_Description: 跌落伤害倍率
+Attribute_burning_time_Description: 燃烧时间倍率
+Attribute_explosion_knockback_resistance_Description: 爆炸击退抗性
+Attribute_mining_efficiency_Description: 挖掘效率
+Attribute_movement_efficiency_Description: 移动效率
+Attribute_oxygen_bonus_Description: 氧气加成
+Attribute_player_block_break_speed_Description: 方块破坏速度
+Attribute_player_block_interaction_range_Description: 方块交互距离
+Attribute_player_entity_interaction_range_Description: 实体交互距离
+Attribute_player_submerged_mining_speed_Description: 水下挖掘速度
+Attribute_player_mining_speed_Description: 挖掘速度
+Attribute_gravity_Description: 重力
+Attribute_safe_fall_distance_Description: 安全跌落距离
+Attribute_scale_Description: 实体缩放
+Attribute_step_height_Description: 台阶高度
+Attribute_spawn_reinforcements_Description: 僵尸增援概率
+Attribute_max_sanity_Description: 最大精神值
+Attribute_sanity_regeneration_Description: 每秒精神回复量
+Attribute_max_darkness_Description: 最大阴暗值
+Attribute_max_custom_hunger_Description: 最大饱食度
+Attribute_max_custom_saturation_Description: 最大饱和度
+Attribute_defense_Description: 综合防御力
+Attribute_crit_chance_Description: 暴击几率
+Attribute_crit_damage_Description: 暴击伤害倍率
+Attribute_lifesteal_Description: 生命偷取百分比
+Attribute_dodge_chance_Description: 闪避几率
+Attribute_block_chance_Description: 格挡几率
+Attribute_block_defense_Description: 格挡时减免伤害
+Attribute_block_defense_percent_Description: 格挡时减免伤害百分比
+Attribute_ranged_damage_Description: 远程伤害
+Attribute_magic_attack_damage_Description: 魔法攻击伤害加成
+Attribute_magic_damage_Description: 魔法伤害
+Attribute_fire_attack_damage_Description: 火焰攻击伤害加成
+Attribute_fire_attack_chance_Description: 火焰攻击触发几率
+Attribute_physical_extra_damage_Description: 物理伤害加成
+Attribute_ranged_extra_damage_Description: 远程伤害加成
+Attribute_magic_extra_damage_Description: 魔法伤害加成
+Attribute_fire_extra_damage_Description: 火焰伤害加成
+Attribute_physical_damage_reduction_Description: 物理伤害减免
+Attribute_ranged_damage_reduction_Description: 远程伤害减免
+Attribute_bow_extra_damage_Description: 弓伤害加成
+Attribute_crossbow_extra_damage_Description: 弩伤害加成
+Attribute_bow_damage_reduction_Description: 弓伤害减免
+Attribute_crossbow_damage_reduction_Description: 弩伤害减免
+Attribute_magic_damage_reduction_Description: 魔法伤害减免
+Attribute_fire_damage_reduction_Description: 火焰伤害减免
+Attribute_all_damage_reduction_Description: 全伤害减免
+Attribute_physical_defense_Description: 物理防御
+Attribute_physical_damage_Description: 物理伤害
+Attribute_burn_defense_Description: 灼烧防御
+Attribute_burn_extra_damage_Description: 灼烧伤害加成
+Attribute_burn_damage_Description: 灼烧伤害
+Attribute_frost_defense_Description: 霜寒防御
+Attribute_frost_extra_damage_Description: 霜寒伤害加成
+Attribute_frost_damage_Description: 霜寒伤害
+Attribute_shock_defense_Description: 电击防御
+Attribute_shock_extra_damage_Description: 电击伤害加成
+Attribute_shock_damage_Description: 电击伤害
+Attribute_psychic_defense_Description: 精神防御
+Attribute_psychic_extra_damage_Description: 精神伤害加成
+Attribute_psychic_damage_Description: 精神伤害
+Attribute_erosion_defense_Description: 侵蚀防御
+Attribute_erosion_extra_damage_Description: 侵蚀伤害加成
+Attribute_erosion_damage_Description: 侵蚀伤害
+Attribute_decay_defense_Description: 衰退防御
+Attribute_decay_extra_damage_Description: 衰退伤害加成
+Attribute_decay_damage_Description: 衰退伤害
+Attribute_stamina_regen_Description: 体力回复倍率
+Attribute_health_regen_multiplier_Description: 生命回复倍率
+Attribute_natural_health_regen_Description: 每秒自然恢复的生命值；头部或身体损毁时为 0，其余每损毁一个部位降低 40%
+Attribute_toughness_regen_Description: 每秒恢复的韧性总量，平分给所有未损毁的部位；损毁部位不参与平分
+Attribute_toughness_head_regen_Description: 头部未损毁时每秒额外恢复的韧性；头部损毁后不再恢复
+Attribute_toughness_body_regen_Description: 身体未损毁时每秒额外恢复的韧性；身体损毁后不再恢复
+Attribute_toughness_stomach_regen_Description: 胃部未损毁时每秒额外恢复的韧性；胃部损毁后不再恢复
+Attribute_toughness_larm_regen_Description: 左臂未损毁时每秒额外恢复的韧性；左臂损毁后不再恢复
+Attribute_toughness_rarm_regen_Description: 右臂未损毁时每秒额外恢复的韧性；右臂损毁后不再恢复
+Attribute_toughness_lleg_regen_Description: 左腿未损毁时每秒额外恢复的韧性；左腿损毁后不再恢复
+Attribute_toughness_rleg_regen_Description: 右腿未损毁时每秒额外恢复的韧性；右腿损毁后不再恢复
+Attribute_deny_move_Description: 值为 1 及以上时禁止玩家移动
+Attribute_spear_charge_level_Description: 长矛冲锋攻击命中时应用的独立伤害乘区（1.0 = 100%，默认 1.0）
+Attribute_spear_charge_speed_Description: 手持长矛进行冲锋时增加的移动速度（百分比，默认 0%）

@@ -1,0 +1,51 @@
+Lefty:
+  name: "<#DFBD7C>小左"
+  items:
+    # Lv.1 - 零件回收
+    screw:
+      id: sertraline:screw
+      sell: money:12
+    nail:
+      id: sertraline:nail
+      sell: money:12
+    gear:
+      id: sertraline:gear
+      sell: money:18
+    motor:
+      id: sertraline:motor
+      sell: money:192
+    copper_wire:
+      id: sertraline:copper_wire
+      sell: money:192
+    battery:
+      id: sertraline:battery
+      sell: money:192
+    # Lv.2 - 武器
+    iron_sword:
+      id: sertraline:iron_sword
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:8000
+    # Lv.3 - 高级设备
+    graphics_card:
+      id: sertraline:graphics_card
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:3200
+    advanced_ai_core:
+      id: sertraline:advanced_ai_core
+      requirements:
+        - mode: quest
+          value: DriftNorth
+          display: "需要完成任务「向北漂流」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:3400

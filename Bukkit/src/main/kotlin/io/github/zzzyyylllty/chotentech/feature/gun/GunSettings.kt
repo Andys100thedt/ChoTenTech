@@ -71,8 +71,6 @@ class GunPenetrationSettings(
  * 由 [GunConfigParser] 取本段的全局值（[GunData] 的字段缺省也指向这里）。
  *
  * @param tierMild 轻微档起点，**占该枪热量容量的百分比**（0~100），[tierHot] / [tierSevere] 同理
- * @param severeStopMs 进入严重档（tier 3）时强制停火的毫秒数（`forcedStopUntil` 同样是毫秒时间戳）
- * @param unlockRatio 热量触顶后，必须冷却到 `capacity * unlockRatio` 以下才解锁开火
  * @param rateMult 四档的射速系数（安全 / 轻微 / 过热 / 严重），越热射速越慢
  */
 class GunHeatSettings(
@@ -82,8 +80,6 @@ class GunHeatSettings(
     var tierMild: Double = 40.0,
     var tierHot: Double = 60.0,
     var tierSevere: Double = 80.0,
-    var severeStopMs: Long = 2000L,
-    var unlockRatio: Double = 0.6,
     var rateMult: List<Double> = listOf(1.0, 0.95, 0.85, 0.7),
 )
 
@@ -94,6 +90,12 @@ class GunHeatSettings(
  */
 class GunWearSettings(
     var perShot: Double = 0.06,
+    /** 换装 / 更换 / 卸下弹匣时扣除的耐久。 */
+    var magazineAction: Double = 1.0,
+    /** 普通卡壳的额外耐久损失。 */
+    var normalJam: Double = 20.0,
+    /** 严重故障的额外耐久损失。 */
+    var severeJam: Double = 50.0,
 )
 
 /**
@@ -132,15 +134,15 @@ class GunStaminaSettings(
     /**
      * **最后一次消耗**之后要静默多久才开始回复（秒）。
      *
-     * 这是现在的恢复主规则：扣完体力 5 秒内一律不回，避免「扣完下一 tick 就被自然恢复抹平」。
+     * 这是现在的恢复主规则：扣完体力 1 秒内一律不回，避免「扣完下一 tick 就被自然恢复抹平」。
      */
-    var regenDelaySeconds: Double = 5.0,
+    var regenDelaySeconds: Double = 1.0,
     /** 每秒回复「手部体力上限」的百分比（默认 5%/秒）；再乘属性 `hand_stamina_regen_multiplier`。 */
     var regenPercentPerSecond: Double = 5.0,
     /**
      * **持枪时**每秒回复的百分比（`regen-pause-when-armed: true` 时用这个值）。
      *
-     * 默认 0：拿着枪回不动，必须收枪。想要「持枪也能慢慢回」就调大。
+     * 默认 0：沿用普通手部体力恢复速度。
      */
     var regenArmedPercentPerSecond: Double = 0.0,
 )
@@ -166,6 +168,12 @@ class GunSoundSettings(
     var empty: String = "block.lever.click",
     var hit: String = "entity.arrow.hit",
     var hitBlock: String = "entity.arrow.hit_player",
+    var draw: String = "item.armor.equip_iron",
+    var bolt: String = "item.crossbow.loading_end",
+    var magazineInsert: String = "item.crossbow.loading_end",
+    var magazineRemove: String = "item.crossbow.loading_start",
+    var jam: String = "block.lever.click",
+    var severeJam: String = "block.anvil.land",
 )
 
 /**
@@ -194,7 +202,7 @@ class GunArmorSettings(
  * `magazine` 段（P2 追加）：弹匣 / 读条动作相关参数。
  *
  * @param pickupLockTicks 快速换弹丢出的弹匣多少 tick 内任何人都不许拾取（默认 100 = 5 秒）
- * @param interruptDistance 读条动作允许的最大位移（格），超过即中断
+ * @param interruptDistance 旧配置兼容字段，已停用；移动不再中断动作
  */
 class GunMagazineSettings(
     var pickupLockTicks: Int = 100,
@@ -465,8 +473,6 @@ object GunSettings {
                 tierMild = sortedTiers[0],
                 tierHot = sortedTiers[1],
                 tierSevere = sortedTiers[2],
-                severeStopMs = long(config, "heat.severe-stop-ms", d.severeStopMs).coerceAtLeast(0L),
-                unlockRatio = dbl(config, "heat.unlock-ratio", d.unlockRatio).coerceIn(0.0, 1.0),
                 rateMult = rateMult(config, d.rateMult),
             )
         }
@@ -506,6 +512,12 @@ object GunSettings {
                 empty = str(config, "sounds.empty", d.empty),
                 hit = str(config, "sounds.hit", d.hit),
                 hitBlock = str(config, "sounds.hit-block", d.hitBlock),
+                draw = str(config, "sounds.draw", d.draw),
+                bolt = str(config, "sounds.bolt", d.bolt),
+                magazineInsert = str(config, "sounds.magazine-insert", d.magazineInsert),
+                magazineRemove = str(config, "sounds.magazine-remove", d.magazineRemove),
+                jam = str(config, "sounds.jam", d.jam),
+                severeJam = str(config, "sounds.severe-jam", d.severeJam),
             )
         }
         run {
@@ -526,6 +538,9 @@ object GunSettings {
             val d = GunWearSettings()
             wear = GunWearSettings(
                 perShot = dbl(config, "wear.per-shot", d.perShot).coerceAtLeast(0.0),
+                magazineAction = dbl(config, "wear.magazine-action", d.magazineAction).coerceAtLeast(0.0),
+                normalJam = dbl(config, "wear.normal-jam", d.normalJam).coerceAtLeast(0.0),
+                severeJam = dbl(config, "wear.severe-jam", d.severeJam).coerceAtLeast(0.0),
             )
         }
         run {
@@ -576,6 +591,14 @@ object GunSettings {
 
         // 文档漂移的兜底告警：写在这里的键如果代码不读，启动日志会直接点名。
         config.warnUnknownKeys("armor", setOf("replaces-attribute-defense", "materials"), listOf("materials"))
+        config.warnUnknownKeys(
+            "sounds",
+            setOf(
+                "fire", "empty", "hit", "hit-block", "draw", "bolt", "magazine-insert", "magazine-remove",
+                "jam", "severe-jam",
+            ),
+        )
+        config.warnUnknownKeys("wear", setOf("per-shot", "magazine-action", "normal-jam", "severe-jam"))
         // magazine.repair-materials 已下线（排障不再消耗材料），旧配置留着它时提示一次
         config.warnUnknownKeys("magazine", setOf("pickup-lock-ticks", "interrupt-distance"))
     }

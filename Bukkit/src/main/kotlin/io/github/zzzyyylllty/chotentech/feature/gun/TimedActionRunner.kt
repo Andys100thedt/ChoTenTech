@@ -6,7 +6,6 @@ import io.github.zzzyyylllty.chotentech.util.devLog
 import io.github.zzzyyylllty.chotentech.util.minimessage.legacyToMiniMessage
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import net.kyori.adventure.audience.Audience
-import org.bukkit.Location
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.InventoryType
 import taboolib.common.platform.function.submit
@@ -28,7 +27,7 @@ import kotlin.math.roundToInt
  * - 已有会改物品的动作在跑时，新动作**直接拒绝**（以前无条件顶掉旧动作：换弹读到一半
  *   点了菜单按钮或误触别的键，进度就被清零）；只有只读的检视类动作（[PREEMPTIBLE]）
  *   可以被新动作 [cancel] 顶掉，被顶掉的旧动作**不结算**（`onAbort` 会被调用）；
- * - 中断条件（移动超距离 / 换主手槽位 / 换物品 / 死亡 / 打开别的 GUI）一律不结算，
+ * - 中断条件（换主手槽位 / 换物品 / 死亡 / 打开别的 GUI）一律不结算，
  *   但会回调 `onAbort`，让对话框 / 批量链知道「这一步结束了」并刷新。
  */
 object TimedActionRunner {
@@ -57,20 +56,18 @@ object TimedActionRunner {
      * 读条被打断的原因。
      *
      * 每个分支都带自己的原因，提示里直接写出来：站着不动也被打断时，
-     * 能看出是移动判定、物品判定还是 GUI 判定误伤。
+     * 能看出是物品判定还是 GUI 判定误伤。
      */
     private enum class Interrupt(val reason: String) {
         OFFLINE("你已离线"),
         DEAD("你已倒下"),
         SLOT("切换了主手槽位"),
         ITEM_CHANGED("主手物品被换掉"),
-        MOVED("移动过远"),
         GUI("打开了其它界面"),
     }
 
     private class ActiveAction(
         val type: ActionType,
-        val startLocation: Location,
         val startSlot: Int,
         val startType: org.bukkit.Material,
         val startAmount: Int,
@@ -91,6 +88,7 @@ object TimedActionRunner {
          */
         val fromMenu: Boolean,
         val onAbort: (() -> Unit)?,
+        val incomingMagazine: String?,
     ) {
         var elapsed: Int = 0
         var task: PlatformExecutor.PlatformTask? = null
@@ -108,7 +106,7 @@ object TimedActionRunner {
      * @param type 动作种类（ActionBar / HUD 文案用）
      * @param reject 开跑前的前置校验：返回非空字符串表示「拒绝执行」，此时只发提示、不读条
      * @param fromMenu 是否由箱子菜单按钮发起（见 [cancelUnlessJustStarted]）
-     * @param onAbort 没有正常结算时回调一次：被**中断**（移动 / 换物品 / 死亡 / GUI，带提示），
+     * @param onAbort 没有正常结算时回调一次：被**中断**（换物品 / 死亡 / GUI，带提示），
      *   或被新动作顶掉 / [cancel] 静默取消（不带提示）；[cancelAll] 关服时不回调
      * @return 是否真的起了读条（已有不可顶掉的动作、被 [reject] 拒绝或玩家离线时为 false，
      *   此时两个回调都不会被调用）
@@ -122,6 +120,7 @@ object TimedActionRunner {
         reject: (() -> String?)? = null,
         fromMenu: Boolean = false,
         onAbort: (() -> Unit)? = null,
+        incomingMagazine: String? = null,
     ): Boolean {
         actions[player.uniqueId]?.let { running ->
             if (running.type !in PREEMPTIBLE) {
@@ -144,7 +143,6 @@ object TimedActionRunner {
         val startItem = player.inventory.itemInMainHand
         val action = ActiveAction(
             type = type,
-            startLocation = player.location.clone(),
             startSlot = player.inventory.heldItemSlot,
             startType = startItem.type,
             startAmount = startItem.amount,
@@ -152,11 +150,13 @@ object TimedActionRunner {
             totalTicks = totalTicks,
             fromMenu = fromMenu,
             onAbort = onAbort,
+            incomingMagazine = incomingMagazine,
         )
         actions[player.uniqueId] = action
         action.task = submit(period = 1, async = false) {
             tickAction(player, action, onTick, onFinish)
         }
+        GunModel.pushFirstPose(player, GunModel.InputPose.TIMED_ACTION)
         return true
     }
 
@@ -212,7 +212,9 @@ object TimedActionRunner {
     fun snapshot(player: Player): ActionSnapshot? {
         val action = actions[player.uniqueId] ?: return null
         val progress = progressOf(action)
-        return ActionSnapshot(action.type, progress, (progress * 100.0).roundToInt())
+        val firstPoseProgress = (1.0 / action.totalTicks).coerceIn(.005, .08)
+        return ActionSnapshot(action.type, progress, (progress * 100.0).roundToInt(),
+            action.incomingMagazine, firstPoseProgress)
     }
 
     /** 进度条文本（ActionBar 与 HUD 共用，避免两处样式不一致导致闪烁感）。 */
@@ -264,8 +266,7 @@ object TimedActionRunner {
         } catch (e: Exception) {
             devLog { "[Gun] 读条 onTick 异常（${action.type.label}）: ${e.message}" }
         }
-        // 进度是**连续反馈**，必须留在 ActionBar，不能走副标题（那是给一次性提示用的）。
-        // 主手是枪时由 [GunHud] 把「热量段」换成同一份 progressText 一起渲染，这里不重复写。
+        // 弹匣物品等非持枪动作保留 ActionBar 进度。
         if (GunRegistry.gunOf(player.inventory.itemInMainHand) == null) {
             sendProgress(player, progressText(action.type, progress))
         }
@@ -296,9 +297,6 @@ object TimedActionRunner {
         }
         // 严格比较：起读条前需要绑定的物品都已经生成过身份，空身份不再「当作同一件」放行。
         if (GunInventoryUtil.identityOf(currentItem) != action.startIdentity) return Interrupt.ITEM_CHANGED
-        if (exceedsHorizontalDistance(action.startLocation, player.location, interruptDistance())) {
-            return Interrupt.MOVED
-        }
         // 刚起读条的前 [GUI_GRACE_TICKS] tick 不判 GUI：从菜单点按钮起读条时，
         // 「关掉旧界面」与「读条第一 tick」在部分服务端/版本上会差半拍到一拍。
         if (action.elapsed >= GUI_GRACE_TICKS && hasForeignGuiOpen(player)) return Interrupt.GUI
@@ -338,8 +336,6 @@ object TimedActionRunner {
         }
     }
 
-    private fun interruptDistance(): Double = GunSettings.magazine.interruptDistance.coerceAtLeast(0.0)
-
     /**
      * 是否打开了「别人的」GUI。
      *
@@ -372,25 +368,5 @@ object TimedActionRunner {
         } catch (e: Exception) {
             devLog { "[Gun] 发送读条进度失败: ${e.message}" }
         }
-    }
-}
-
-/**
- * 「是否走开了」的统一判定（读条中断与弹匣菜单的压弹 / 退弹模式共用）。
- *
- * - **先判世界**：换了世界无论阈值多少都算走开（以前阈值 <= 0 时直接 return，换世界检查走不到）；
- * - 阈值 <= 0 视为不限制距离；
- * - **只算水平位移**：三维距离会把「原地起跳」「上下台阶」都算成移动
- *   （一次跳跃 Y 就有 1.2 格），玩家站着不动、只是跳了一下，读条就判「移动过远」。
- */
-internal fun exceedsHorizontalDistance(start: Location, now: Location, limit: Double): Boolean {
-    if (now.world != start.world) return true
-    if (limit <= 0.0) return false
-    return try {
-        val dx = now.x - start.x
-        val dz = now.z - start.z
-        dx * dx + dz * dz > limit * limit
-    } catch (_: Exception) {
-        false
     }
 }

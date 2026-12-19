@@ -2,17 +2,15 @@ package io.github.zzzyyylllty.chotentech.util
 
 import io.github.zzzyyylllty.chotentech.ChoTenTech.consoleSender
 import io.github.zzzyyylllty.chotentech.ChoTenTech.devMode
-import taboolib.common.platform.function.submitAsync
 
 /**
  * 开发日志：只在 `devMode` 打开时输出。
  *
- * 先在调用线程判断开关再 `submitAsync`：关闭调试时不再为每条日志创建一个异步任务
- * （枪械热路径每发子弹 / 每次命中都会调用，以前即使不输出也要排一次任务）。
+ * 在调用线程直接输出，供插件禁用阶段的清理逻辑使用。
  */
 fun devLog(input: String) {
     if (!devMode) return
-    submitAsync { if (devMode) consoleSender.sendMessage(input.toComponent()) }
+    consoleSender.sendMessage(input.toComponent())
 }
 
 /**

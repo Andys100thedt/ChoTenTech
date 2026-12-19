@@ -1,0 +1,84 @@
+AkaCandy:
+  name: "<#DFBD7C>阿卡糖果"
+  items:
+    # Lv.1 - 基础物资
+    bread:
+      id: sertraline:bread
+      buy: money:60
+      sell: money:24
+    cracker:
+      id: sertraline:cracker
+      buy: money:50
+      sell: money:20
+    chocolate:
+      id: sertraline:chocolate
+      buy: money:130
+      sell: money:52
+    bandage:
+      id: sertraline:bandage
+      buy: money:240
+      sell: money:96
+    painkiller_pills:
+      id: sertraline:painkiller_pills
+      buy: money:160
+      sell: money:64
+    # Lv.1 - 旧物收购
+    plastic:
+      id: sertraline:plastic
+      sell: money:16
+    rag:
+      id: sertraline:rag
+      sell: money:16
+    bone:
+      id: sertraline:bone
+      sell: money:14
+    nail:
+      id: sertraline:nail
+      sell: money:12
+    screw:
+      id: sertraline:screw
+      sell: money:12
+    # Lv.2 - 医疗
+    sterile_bandage:
+      id: sertraline:sterile_bandage
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:260
+    antibiotic:
+      id: sertraline:antibiotic
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    almond_water_blue:
+      id: sertraline:almond_water_blue
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    almond_water_red:
+      id: sertraline:almond_water_red
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:300
+    # Lv.2 - 口粮
+    apple_can:
+      id: sertraline:apple_can
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:150
+    mre:
+      id: sertraline:mre
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:320

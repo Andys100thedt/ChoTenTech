@@ -15,14 +15,18 @@ object GunMaintenance {
 
     // ==================== 拉栓 ====================
 
-    /**
-     * 拉栓：`usage.bolt` 秒后执行 [completeBolt]（菜单里的「拉栓/退膛」与右键拉栓）。
-     *
-     * 拉栓是「退掉旧壳 + 上一发新弹」，所以完成时会 `jam = 0` 并尝试从弹匣末位消耗一发推进膛。
-     */
+    /** 拉栓读条完成后排除故障并上膛。 */
     fun bolt(player: Player, held: ItemStack, fromMenu: Boolean = false) {
         val gun = GunRegistry.gunOf(held) ?: return
         val state = GunInstance.readEnsured(held, gun) ?: return
+        if (isScrapped(state)) {
+            GunText.prompt(player, "<#E08A98>枪械耐久归零，已报废，无法拉栓")
+            return
+        }
+        if (needsFix(state)) {
+            GunText.prompt(player, "<#E08A98>请先${repairPrerequisite(state)}，再拉栓")
+            return
+        }
         TimedActionRunner.start(
             player = player,
             seconds = gun.usage.bolt,
@@ -32,23 +36,16 @@ object GunMaintenance {
         )
     }
 
-    /**
-     * 拉栓结算：菜单路径与右键路径**共用这一份**。
-     *
-     * ```
-     * jam = 0
-     * chamber 已有弹 → 只解除卡壳，膛内与弹匣均不变
-     * chamber 为空且弹匣非空 → 消耗末位一发，chamber = 1
-     * chamber 为空且弹匣为空 → chamber 保持 0，提示「弹匣已空，无法上膛」
-     * ```
-     * 调用方负责「只有 jam == 1 才允许拉栓」这一层；这里再兜一道 `jam >= 2` 拒绝，
-     * 否则严重故障会被拉栓白嫖掉。
-     */
+    /** 菜单与右键共用的拉栓结算。 */
     fun completeBolt(player: Player, gun: GunData, instanceId: String) {
         val held = GunInventoryUtil.requireHeldGun(player, gun, instanceId, "拉栓") ?: return
         val state = GunInstance.read(held) ?: return
-        if (state.jam >= JAM_SEVERE) {
-            GunText.prompt(player, "<#E08A98>严重故障需要排障，不能直接拉栓")
+        if (isScrapped(state)) {
+            GunText.prompt(player, "<#E08A98>枪械耐久归零，已报废，无法拉栓")
+            return
+        }
+        if (needsFix(state)) {
+            GunText.prompt(player, "<#E08A98>请先${repairPrerequisite(state)}，再拉栓")
             return
         }
 
@@ -63,16 +60,26 @@ object GunMaintenance {
         }
         if (!GunInstance.write(
                 held,
-                state.copy(jam = 0, chamber = chamber, chamberAmmoId = chamberAmmoId, magAmmo = ammo),
+                state.copy(
+                    jam = 0,
+                    awaitingRepairBolt = false,
+                    severeInspected = false,
+                    chamber = chamber,
+                    chamberAmmoId = chamberAmmoId,
+                    magAmmo = ammo,
+                ),
             )
         ) {
             GunText.prompt(player, "<#E08A98>拉栓失败，枪械状态未改变")
             return
         }
         GunInventoryUtil.writeBackMainHand(player, held, "拉栓")
+        GunSounds.play(player, GunSettings.sounds.bolt, volume = 0.9f)
+        if (state.awaitingRepairBolt) GunNameplate.refreshHeld(player, held, gun)
 
         if (chamber <= 0) {
-            GunText.prompt(player, "<#E08A98>弹匣已空，无法上膛")
+            val repaired = if (state.awaitingRepairBolt) "<#8FD4A6>故障已排除 <#A9B4C3>| " else ""
+            GunText.prompt(player, repaired + "<#E08A98>弹匣已空，无法上膛")
         } else if (ammo.isEmpty()) {
             GunText.prompt(player, "<#8FD4A6>拉栓完成 <#A9B4C3>| <#EFDF8F>膛内已上膛（弹匣已空）")
         } else {
@@ -83,19 +90,20 @@ object GunMaintenance {
 
     // ==================== 排障 ====================
 
-    /**
-     * 排障：**不消耗任何材料**，流程是
-     * 「点排障 → 读条 `usage.fix` 秒 → 故障降级为卡壳（`jam = 1`）→ 拉栓一次彻底解决」。
-     *
-     * - 排障只把 `jam` 从 2 降到 1，**不直接清零**，这样「拉栓」这一步不会被跳过；
-     * - 耐久低于上限的 [GunActionConstants.FIX_DURABILITY_RATIO] 时抬到这个比例，避免修好故障却还是把废枪；
-     * - 故意**不走** reject 钩子（换弹的 reject 会拒绝「枪械已损坏」），否则损坏的枪永远修不好。
-     */
+    /** 排障完成后记录待拉栓状态。 */
     fun fix(player: Player, held: ItemStack, fromMenu: Boolean = false) {
         val gun = GunRegistry.gunOf(held) ?: return
         val state = GunInstance.readEnsured(held, gun) ?: return
+        if (isScrapped(state)) {
+            GunText.prompt(player, "<#E08A98>枪械耐久归零，已报废，无法排障")
+            return
+        }
         if (!needsFix(state)) {
             GunText.prompt(player, "<#DFBD7C>当前不需要排障")
+            return
+        }
+        if (severeNeedsInspection(state)) {
+            GunText.prompt(player, "<#E08A98>严重故障：请先检视弹仓，再排障")
             return
         }
         TimedActionRunner.start(
@@ -107,29 +115,46 @@ object GunMaintenance {
         )
     }
 
-    /** 是否需要排障（严重故障 **或** 耐久归零）。菜单可用条件也复用它。 */
-    fun needsFix(state: GunState): Boolean = state.jam >= JAM_SEVERE || state.durability <= 0.0
+    /** 普通卡壳与严重故障共用排障流程；耐久归零的报废枪械不在其列。 */
+    fun needsFix(state: GunState): Boolean = !state.awaitingRepairBolt && state.jam != 0
+
+    /** 耐久归零即报废：不可排障、不可拉栓、不可恢复（但左键近战仍可用）。 */
+    fun isScrapped(state: GunState): Boolean = state.durability <= 0.0
+
+    /**
+     * 严重故障必须先完成「检视弹仓」，排障才被允许。
+     *
+     * 严重故障的固定顺序是「检视弹仓 → 排障 → 拉栓」；普通卡壳（[JAM_STUCK]）不适用，
+     * 仍可检视或直接排障。耐久归零的枪械已报废，检视不再解锁任何操作。
+     */
+    fun severeNeedsInspection(state: GunState): Boolean =
+        state.jam >= JAM_SEVERE && !state.severeInspected && !state.awaitingRepairBolt
+
+    fun repairPrerequisite(state: GunState): String = when {
+        severeNeedsInspection(state) -> "检视弹仓并排障"
+        state.jam == JAM_STUCK -> "检视弹仓或排障"
+        else -> "排障"
+    }
 
     private fun finishFix(player: Player, gun: GunData, instanceId: String) {
         val held = GunInventoryUtil.requireHeldGun(player, gun, instanceId, "排障") ?: return
         val state = GunInstance.read(held) ?: return
+        if (isScrapped(state)) {
+            GunText.prompt(player, "<#E08A98>枪械耐久归零，已报废，无法排障")
+            return
+        }
         if (!needsFix(state)) return
-        val maxDurability = AddonManager.effectiveAttributes(gun, held).durability.coerceAtLeast(0.0)
-        val repaired = maxOf(state.durability, maxDurability * GunActionConstants.FIX_DURABILITY_RATIO)
-        // 排障只把严重故障降级成「卡壳」，最后一步拉栓由玩家自己完成（不消耗材料）。
-        val nextJam = if (state.jam >= JAM_SEVERE) JAM_STUCK else state.jam
-        if (!GunInstance.write(held, state.copy(jam = nextJam, durability = repaired, worn = 0.0))) {
+        if (severeNeedsInspection(state)) {
+            GunText.prompt(player, "<#E08A98>严重故障：请先检视弹仓，再排障")
+            return
+        }
+        if (!GunInstance.write(held, state.copy(awaitingRepairBolt = true))) {
             GunText.prompt(player, "<#E08A98>排障失败，枪械状态未改变")
             return
         }
         GunInventoryUtil.writeBackMainHand(player, held, "排障")
-        // 耐久与故障状态都变了：同步刷新物品名称上的耐久/标记
         GunNameplate.refreshHeld(player, held, gun)
-        GunText.prompt(
-            player,
-            "<#8FD4A6>排障完成 <#A9B4C3>| <#EFDF8F>耐久 ${GunText.num(repaired)}/${GunText.num(maxDurability)}" +
-                if (nextJam == JAM_STUCK) "<#A9B4C3> | <#EFDF8F>再拉栓一次即可恢复" else "",
-        )
+        GunText.prompt(player, "<#8FD4A6>排障完成 <#A9B4C3>| <#EFDF8F>右键或通过菜单拉栓以排除故障")
         GunHud.update(player)
     }
 
@@ -170,7 +195,13 @@ object GunMaintenance {
             return
         }
         GunInventoryUtil.writeBackMainHand(player, held, "切换模式")
-        GunText.prompt(player, "<#8FD4A6>射击模式 <#EFDF8F>${modes[next]}")
+        val mode = when (modes[next]) {
+            "AUTO" -> "全自动"
+            "BURST" -> "点射"
+            "SEMI" -> "半自动"
+            else -> modes[next]
+        }
+        GunHud.showFireMode(player, mode)
         GunHud.update(player)
     }
 
@@ -182,7 +213,7 @@ object GunMaintenance {
 
     // ==================== 检视 ====================
 
-    /** 检视弹仓：报「膛内有弹 / 空膛」+ 故障状态。 */
+    /** 检视膛内和故障状态：普通卡壳可拉栓，严重故障则解锁排障。 */
     fun inspectChamber(player: Player, held: ItemStack, fromMenu: Boolean = false) {
         val gun = GunRegistry.gunOf(held) ?: return
         val state = GunInstance.readEnsured(held, gun) ?: return
@@ -198,13 +229,37 @@ object GunMaintenance {
     private fun finishInspectChamber(player: Player, gun: GunData, instanceId: String) {
         val held = GunInventoryUtil.requireHeldGun(player, gun, instanceId, "检视弹仓") ?: return
         val state = GunInstance.read(held) ?: return
-        val chamber = if (state.chamber > 0) "<#8FD4A6>膛内有弹" else "<#DFBD7C>空膛"
-        val jam = when {
-            state.jam == JAM_STUCK -> " <gray>|</gray> <#E08A98>卡壳"
-            state.jam >= JAM_SEVERE -> " <gray>|</gray> <#E08A98>需排障"
-            else -> " <gray>|</gray> <#8FD4A6>击发正常"
+        val scrapped = isScrapped(state)
+        val inspectedJam = state.jam == JAM_STUCK && !state.awaitingRepairBolt
+        val inspectedSevere = severeNeedsInspection(state) && !scrapped
+        if (inspectedJam || inspectedSevere) {
+            // 普通卡壳检视后即可拉栓；严重故障只记录「已检视」，随后还必须排障。
+            val next = if (inspectedJam) {
+                state.copy(awaitingRepairBolt = true)
+            } else {
+                state.copy(severeInspected = true)
+            }
+            if (!GunInstance.write(held, next)) {
+                GunText.prompt(player, "<#E08A98>检视弹仓失败，枪械状态未改变")
+                return
+            }
+            GunInventoryUtil.writeBackMainHand(player, held, "检视弹仓")
+            GunNameplate.refreshHeld(player, held, gun)
+            if (inspectedSevere) {
+                GunText.prompt(player, "<#8FD4A6>检视完成 <#A9B4C3>| <#E08A98>严重故障：请排障，再拉栓")
+            }
         }
-        GunText.prompt(player, "<gray>检视弹仓 <gray>|</gray> $chamber$jam")
+        val severeInspected = state.severeInspected || inspectedSevere
+        val chamber = if (state.chamber > 0) "膛内有弹" else "空膛"
+        val jam = when {
+            scrapped -> "已报废"
+            state.awaitingRepairBolt || inspectedJam -> "待拉栓"
+            state.jam >= JAM_SEVERE && severeInspected -> "严重故障·待排障"
+            state.jam >= JAM_SEVERE -> "严重故障"
+            state.jam == JAM_STUCK -> "卡壳"
+            else -> "无故障"
+        }
+        GunHud.showInspection(player, "检视弹仓", "$chamber $jam", fault = state.jam > 0)
         GunHud.update(player)
     }
 
@@ -234,7 +289,7 @@ object GunMaintenance {
             GunText.prompt(player, "<#E08A98>枪上没有弹匣")
             return
         }
-        GunText.prompt(player, MagazineCore.inspectTextOf(GunRegistry.mag(state.mag), state.magAmmo))
+        GunHud.showMagazineInspection(player, GunRegistry.mag(state.mag), state.magAmmo, fault = state.jam > 0)
         GunHud.update(player)
     }
 }

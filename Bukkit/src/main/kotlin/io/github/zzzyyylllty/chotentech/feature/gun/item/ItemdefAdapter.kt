@@ -42,6 +42,7 @@ fun itemdefAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): Item
 
     // ── desc：多行描述，作为 Lore 的前置行；原有 Lore 保留在后面 ───────────────
     val isEquipment = equipmentSections.any { sItem.config[it] is Map<*, *> }
+    if (isEquipment) meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES)
     val descLore = map["desc"].asListEnhanced()
         ?.performPlaceholders(sItem, player)
         ?.map { line -> if (isEquipment) ("<!i><gray>" + line).toComponent() else line.toComponent() }

@@ -355,6 +355,9 @@ items:
   xingchen_medkit: 0.5
   mosoon_medkit: 0.5
   akacandy_medkit: 0.6
+  begin_surgical_kit: 0.45
+  liminal_surgical_kit: 0.7
+  ame_surgical_kit: 0.55
   6ch_vaseline: 0.05
   antibiotic: 0.05
   zaped: 0.05

@@ -69,10 +69,11 @@ data class SurgeryConfig(
     val soundComplete: HealSound = HealSound.DEFAULT_COMPLETE,
     val soundCancel: HealSound = HealSound.DEFAULT_CANCEL,
     val soundExhaust: HealSound = HealSound.DEFAULT_EXHAUST,
-    val soundEnd: HealSound = HealSound.DEFAULT_END
+    val soundEnd: HealSound = HealSound.DEFAULT_END,
+    val destroyedRepair: SurgeryTreatment.DestroyedRepair? = null
 ) {
     /** 该配置是否具备可执行的手术内容。 */
-    val operable: Boolean get() = toughness.amountFor(1.0) > 0 || removeDebuff.isNotEmpty()
+    val operable: Boolean get() = destroyedRepair != null || toughness.amountFor(1.0) > 0 || removeDebuff.isNotEmpty()
 }
 
 private val surgeryConfigs = ConcurrentHashMap<String, SurgeryConfig>()
@@ -88,6 +89,12 @@ fun loadSurgeryConfig() {
     for (key in config.getKeys(false)) {
         val sec = config.getConfigurationSection(key) ?: continue
         val removals = sec.getConfigurationSection("removedebuff")
+        val repair = when (key) {
+            "begin_surgical_kit" -> SurgeryTreatment.DestroyedRepair(1.0, 0.4)
+            "liminal_surgical_kit" -> SurgeryTreatment.DestroyedRepair(10.0, 0.2)
+            "ame_surgical_kit" -> SurgeryTreatment.DestroyedRepair(20.0, 0.1)
+            else -> null
+        }
         surgeryConfigs[key] = SurgeryConfig(
             durabilityCost = sec.getDouble("durabilitycost", 1.0).coerceAtLeast(0.0),
             costFood = sec.getDouble("cost.food", 0.0).coerceAtLeast(0.0),
@@ -102,7 +109,8 @@ fun loadSurgeryConfig() {
             jumpable = sec.getBoolean("jumpable", false),
             toughness = ToughnessRestore.parse(sec.get("toughness") ?: 0),
             removeDebuff = removals?.getKeys(false)
-                ?.associateWith { removals.getDouble(it).coerceAtLeast(0.0) } ?: emptyMap()
+                ?.associateWith { removals.getDouble(it).coerceAtLeast(0.0) } ?: emptyMap(),
+            destroyedRepair = repair
         )
     }
 }

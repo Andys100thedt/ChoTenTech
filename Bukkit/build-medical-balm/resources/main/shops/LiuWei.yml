@@ -1,0 +1,71 @@
+LiuWei:
+  name: "<#DFBD7C>刘威"
+  items:
+    # Lv.1 - 电站材料
+    wood:
+      id: sertraline:wood
+      buy: money:30
+      sell: money:12
+    stone:
+      id: sertraline:stone
+      buy: money:25
+      sell: money:10
+    coal:
+      id: sertraline:coal
+      buy: money:110
+      sell: money:44
+    raw_iron:
+      id: sertraline:raw_iron
+      buy: money:120
+      sell: money:48
+    steel_ingot:
+      id: sertraline:steel_ingot
+      buy: money:400
+      sell: money:160
+    # Lv.1 - 旧件收购
+    screw:
+      id: sertraline:screw
+      sell: money:12
+    nail:
+      id: sertraline:nail
+      sell: money:12
+    # Lv.2 - 机电设备
+    motor:
+      id: sertraline:motor
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:480
+    cpu:
+      id: sertraline:cpu
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:900
+    battery:
+      id: sertraline:battery
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:480
+    copper_wire:
+      id: sertraline:copper_wire
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:480
+    # Lv.3 - 解锁商品
+    graphics_card:
+      id: sertraline:graphics_card
+      requirements:
+        - mode: quest
+          value: Panopticoal4
+          display: "需要完成任务「煤炭监狱·四」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:3200

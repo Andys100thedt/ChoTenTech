@@ -1,6 +1,7 @@
 6ch_vaseline:
   id: "6ch_vaseline"
   medical: true
+  useTicks: 80
   effects:
     - effect: status_effect
       status_effect: pain_relief
@@ -13,6 +14,7 @@
 antibiotic:
   id: "antibiotic"
   medical: true
+  useTicks: 80
   effects:
     - effect: status_effect
       status_effect: immunity
@@ -29,6 +31,7 @@ antibiotic:
 zaped:
   id: "zaped"
   medical: true
+  useTicks: 80
   effects:
     - effect: sanity_by_darkness
       thresholds: "19:12;39:4;59:2;:1"
@@ -47,6 +50,7 @@ zaped:
 epsilon_pills:
   id: "epsilon_pills"
   medical: true
+  useTicks: 80
   effects:
     - effect: potion
       potion: BLINDNESS
@@ -72,6 +76,7 @@ epsilon_pills:
 painkiller_pills:
   id: "painkiller_pills"
   medical: true
+  useTicks: 80
   effects:
     - effect: status_effect
       status_effect: pain_relief
@@ -88,7 +93,8 @@ almond_bandage:
   id: "almond_bandage"
   medical: true
   effects:
-    - effect: bandage
+    - effect: bleed_treatment
+      treatment: minor_only
     - effect: health
       mode: add
       value: 20
@@ -97,7 +103,8 @@ sterile_bandage:
   id: "sterile_bandage"
   medical: true
   effects:
-    - effect: bandage
+    - effect: bleed_treatment
+      treatment: minor_only
     - effect: health
       mode: add
       value: 12
@@ -106,11 +113,33 @@ bandage:
   id: "bandage"
   medical: true
   effects:
-    - effect: bandage
+    - effect: bleed_treatment
+      treatment: minor_only
     - effect: health
       mode: add
       value: 5
       cap: 75
+f0_tourniquet:
+  id: "f0_tourniquet"
+  medical: true
+  useTicks: 80
+  effects:
+    - effect: bleed_treatment
+      treatment: any_prefer_major
+knife_hemostatic:
+  id: "knife_hemostatic"
+  medical: true
+  useTicks: 40
+  effects:
+    - effect: bleed_treatment
+      treatment: major_only
+jeff_tourniquet:
+  id: "jeff_tourniquet"
+  medical: true
+  useTicks: 80
+  effects:
+    - effect: bleed_treatment
+      treatment: any_prefer_major
 sanity_salt:
   id: "sanity_salt"
   effects:
@@ -129,6 +158,7 @@ sanity_salt:
 sql_pills_purple:
   id: "sql_pills_purple"
   medical: true
+  useTicks: 80
   effects:
     - effect: status_effect
       status_effect: pain_relief
@@ -151,6 +181,7 @@ sql_pills_purple:
 sql_pills_aqua:
   id: "sql_pills_aqua"
   medical: true
+  useTicks: 80
   effects:
     - effect: status_effect
       status_effect: pain_relief

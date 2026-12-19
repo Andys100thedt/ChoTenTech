@@ -1117,9 +1117,16 @@ class ChoTenDataHelper(val player: Player) {
     // 肢体状态效果接口：与 Bukkit 玩家状态一样，请在主线程修改。
 
     fun addStatusEffect(type: String, level: Int, durationMs: Long) {
-        if (type == FRACTURE) {
-            listOf("LLEG", "RLEG").forEach { addBodyStatusEffect(it, type, level, durationMs) }
-        } else addBodyStatusEffect("HEAD", type, level, durationMs)
+        when {
+            type == DEHYDRATION || type == SEVERE_DEHYDRATION ->
+                addBodyStatusEffect(BodyParts.STOMACH, type, level, durationMs)
+            type == FRACTURE -> {
+                listOf(BodyParts.LLEG, BodyParts.RLEG).forEach {
+                    addBodyStatusEffect(it, type, level, durationMs)
+                }
+            }
+            else -> addBodyStatusEffect(BodyParts.HEAD, type, level, durationMs)
+        }
     }
 
     fun addBodyStatusEffect(part: String, type: String, level: Int = 1, durationMs: Long = Long.MAX_VALUE): Boolean {
@@ -1142,6 +1149,8 @@ class ChoTenDataHelper(val player: Player) {
     }
     fun addWater(amount: Double) { setWater(data.bodyHealth.water + amount) }
     fun setWater(amount: Double) {
+        if (!amount.isFinite()) return
+        data.bodyHealth.normalize()
         data.bodyHealth.water = amount.coerceIn(0.0, data.bodyHealth.maxWater)
         if (data.bodyHealth.water > 0) {
             data.bodyHealth.dehydrationTicks = 0

@@ -1,0 +1,54 @@
+XingChen:
+  name: "<#DFBD7C>星辰"
+  items:
+    # Lv.1 - 贸易品
+    gold_ingot_medium:
+      id: sertraline:gold_ingot_medium
+      buy: point:34
+      sell: point:14
+    copper_wire:
+      id: sertraline:copper_wire
+      buy: point:48
+      sell: point:19
+    silver_wire:
+      id: sertraline:silver_wire
+      buy: point:48
+      sell: point:19
+    # Lv.1 - 矿石收购
+    raw_iron:
+      id: sertraline:raw_iron
+      sell: point:5
+    raw_copper:
+      id: sertraline:raw_copper
+      sell: point:4
+    raw_gold:
+      id: sertraline:raw_gold
+      sell: point:6
+    coal:
+      id: sertraline:coal
+      sell: point:4
+    stone:
+      id: sertraline:stone
+      sell: point:1
+    # Lv.2 - 贵金属
+    gold_ingot_high:
+      id: sertraline:gold_ingot_high
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:90
+    golden_necklace:
+      id: sertraline:golden_necklace
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: point:250
+    # Lv.3 - 高端宝石收购
+    black_diamond:
+      id: sertraline:black_diamond
+      sell: point:72

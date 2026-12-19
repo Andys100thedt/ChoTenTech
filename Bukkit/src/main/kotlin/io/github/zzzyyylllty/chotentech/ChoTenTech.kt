@@ -245,6 +245,7 @@ object ChoTenTech : Plugin(), BukkitWorldGenerator {
                 "GunMenuListener(菜单事件) GunDamage(伤害) FlyingArrowListener(弩箭)"
         )
         io.github.zzzyyylllty.chotentech.feature.gun.GunPacketInput.register()
+        io.github.zzzyyylllty.chotentech.listener.DeafnessSoundFilter.register()
         // 瞄准缩放（FOV）：拦截 / 改写服务端 Abilities 包，没有 packetevents 时自动降级
         io.github.zzzyyylllty.chotentech.feature.gun.GunZoom.register()
         io.github.zzzyyylllty.chotentech.feature.gun.GunStateManager.start()
@@ -256,6 +257,7 @@ object ChoTenTech : Plugin(), BukkitWorldGenerator {
         io.github.zzzyyylllty.chotentech.feature.gun.GunStateManager.stop()
         io.github.zzzyyylllty.chotentech.feature.gun.GunZoom.shutdown()
         io.github.zzzyyylllty.chotentech.feature.gun.GunPacketInput.shutdown()
+        io.github.zzzyyylllty.chotentech.listener.DeafnessSoundFilter.shutdown()
         io.github.zzzyyylllty.chotentech.feature.gun.GunBallistics.clear()
         // 枪械系统 P2：关掉所有还开着的枪械 / 弹匣菜单（close 会顺带结束压弹/退弹模式、
         // 停掉读条与批量循环），并清空读条登记表与拾取提示节流缓存。
@@ -432,13 +434,7 @@ object ChoTenTech : Plugin(), BukkitWorldGenerator {
             reloadAchievements()
             ProjectileManager.loadProjectileFiles()
             // 旧弩/弹匣体系（arrows/ mags/ crossbows/ 三套 YAML）已在 P2 整体删除：
-            // 弩改走 Sertraline 的 `gun` 物品 + GunRegistry / GunAction，不再有独立配置目录需要加载。
-            // 示例定义属于 ChoTenTech 自己的资源；通过 Sertraline 的公开单文件解析 API
-            // 触发原生物品处理器与所有 ItemLoadEvent 扩展，再重建强类型枪械快照。
-            io.github.zzzyyylllty.chotentech.feature.gun.GunExampleItems.load()
-            // 处理器可能在 Sertraline 重载时被清空，这里再确认一次（幂等）
-            GunItemProcessors.register()
-            // 包驱动输入也一样：首次注册可能因为 packetevents 尚未加载而失败，重载时补注册
+            // 包驱动输入：首次注册可能因为 packetevents 尚未加载而失败，重载时补注册
             io.github.zzzyyylllty.chotentech.feature.gun.GunPacketInput.register()
             // 枪械系统统一重载（与 Sertraline 重载走同一入口）：先 gun-mechanism.yml 再注册表
             // （注册表的热量缺省取自 GunSettings），然后清运行时状态、关闭枪械界面、清限流窗口。

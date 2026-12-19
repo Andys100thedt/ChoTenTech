@@ -1,0 +1,27 @@
+# 作物再生配置
+wheat:
+  block: wheat
+  crop: wheat
+  period: 60
+  temp-block: air
+  items:
+    - item: wheat
+      amount: 2
+
+carrot:
+  block: carrots
+  crop: carrots
+  period: 60
+  temp-block: air
+  items:
+    - item: carrot
+      amount: 1
+
+potato:
+  block: potatoes
+  crop: potatoes
+  period: 60
+  temp-block: air
+  items:
+    - item: potato
+      amount: 1

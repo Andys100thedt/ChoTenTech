@@ -4,9 +4,11 @@ import io.github.zzzyyylllty.chotentech.ChoTenTech
 import io.github.zzzyyylllty.chotentech.damage.DamageManager
 import io.github.zzzyyylllty.chotentech.damage.DamageType
 import io.github.zzzyyylllty.sertraline.Sertraline
+import io.github.zzzyyylllty.chotentech.function.body.BodyHealthManager
 import io.github.zzzyyylllty.chotentech.function.bleedout.BleedoutManager
 import io.github.zzzyyylllty.chotentech.function.player.getPlayerLevel
 import io.github.zzzyyylllty.chotentech.util.devLog
+import org.bukkit.Color
 import org.bukkit.GameMode
 import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
@@ -556,10 +558,13 @@ object ProjectileManager {
                             val totalMult = mult * (1.0 + forcePct)
 
                             if (physicalDmg > 0) entity.damage(physicalDmg * totalMult, thrower)
-                            // 穿透伤害直接改血量，但玩家已倒地则跳过（否则会覆盖倒地系统的1点血量）
+                            // 穿透伤害跳过已倒地玩家（防覆盖倒地血量）
                             if (effect.penetration > 0 && !BleedoutManager.isDowned(entity.uniqueId)) {
                                 val penetrationDmg = effect.penetration * totalMult
-                                entity.health = maxOf(0.0, entity.health - penetrationDmg)
+                                if (penetrationDmg > 0) {
+                                    if (entity is Player) BodyHealthManager.applyDirectHealthLoss(entity, penetrationDmg)
+                                    else entity.health = maxOf(0.0, entity.health - penetrationDmg)
+                                }
                             }
                             if (entity is Player) {
                                 val pData = ChoTenTech.playerDataMap[entity.uniqueId.toString()] ?: continue
@@ -601,7 +606,10 @@ object ProjectileManager {
                             // 穿透伤害跳过已倒地玩家（防覆盖倒地血量）
                             if (effect.penetration > 0 && !BleedoutManager.isDowned(entity.uniqueId)) {
                                 val penetrationDmg = effect.penetration * mult
-                                entity.health = maxOf(0.0, entity.health - penetrationDmg)
+                                if (penetrationDmg > 0) {
+                                    if (entity is Player) BodyHealthManager.applyDirectHealthLoss(entity, penetrationDmg)
+                                    else entity.health = maxOf(0.0, entity.health - penetrationDmg)
+                                }
                             }
                             if (entity is Player) {
                                 val pData = ChoTenTech.playerDataMap[entity.uniqueId.toString()] ?: continue
@@ -767,7 +775,7 @@ object ProjectileManager {
                     val burnDmg = effect.damage["burn"] ?: 0.0
 
                     // visual center flash + explosion (no block damage)
-                    resolveParticle("flash")?.let { world.spawnParticle(it, location, 1, 0.0, 0.0, 0.0, 0.0) }
+                    resolveParticle("flash")?.let { world.spawnParticle(it, location, 1, 0.0, 0.0, 0.0, 0.0, Color.WHITE) }
                     resolveParticle("explosion_emitter")?.let { world.spawnParticle(it, location, 1, 0.0, 0.0, 0.0, 0.0) }
 
                     // massive flame burst
@@ -901,7 +909,7 @@ object ProjectileManager {
                     }
 
                     // center flash
-                    resolveParticle("flash")?.let { world.spawnParticle(it, location, 1, 0.0, 0.0, 0.0, 0.0) }
+                    resolveParticle("flash")?.let { world.spawnParticle(it, location, 1, 0.0, 0.0, 0.0, 0.0, Color.WHITE) }
                     resolveParticle("explosion_emitter")?.let { world.spawnParticle(it, location, 1, 0.0, 0.0, 0.0, 0.0) }
 
                     // massive campfire_signal_smoke outward burst (layered rings)
@@ -1011,7 +1019,7 @@ object ProjectileManager {
      * 爆炸通用特效：强闪光 + 大型爆炸轮廓 + 烟雾 + 轰鸣声
      */
     private fun spawnDetonationFlash(world: World, location: Location) {
-        resolveParticle("flash")?.let { world.spawnParticle(it, location, 1, 0.0, 0.0, 0.0, 0.0) }
+        resolveParticle("flash")?.let { world.spawnParticle(it, location, 1, 0.0, 0.0, 0.0, 0.0, Color.WHITE) }
         resolveParticle("explosion_emitter")?.let { world.spawnParticle(it, location, 1, 0.0, 0.0, 0.0, 0.0) }
         resolveParticle("large_smoke")?.let { world.spawnParticle(it, location, 30, 1.0, 1.0, 1.0, 0.1) }
         resolveParticle("cloud")?.let { world.spawnParticle(it, location, 20, 0.5, 1.0, 0.5, 0.05) }

@@ -1,0 +1,242 @@
+gamma-base:
+  level: level-11
+  pos: Area2 30095 100 13 30099 104 17
+  holoPos: Area2 30115 97.5 6
+  name: Gamma 基地
+  type: BASE
+  base: GAM
+# null
+tutorial2:
+  level: tutorial
+  pos: world 30066 21 77 30070 24 81
+  holoPos: world 30067 23 79
+  respawn: world 30069 20 77
+  name: 示例存档点
+  type: NORMAL
+garden-entrance:
+  level: level-1
+  pos: Area1 10184 20 455 10188 24 459
+  holoPos: Area1 10186 22.5 457
+  respawn: Area1 10170 19.5 465
+  name: 花园段入口
+  type: NORMAL
+alpha-base:
+  level: level-1
+  pos: Area1 10083 66 184 10087 70 188
+  holoPos: Area1 10085 68.5 186
+  respawn: Area1 10085 65.5 186
+  name: Alpha基地
+  type: BASE
+  base: ALP
+el3a-base:
+  level: level-2
+  pos: Area2 20041 13 171 20045 17 175
+  holoPos: Area2 20043 14.5 173
+  respawn: Area2 20043 11.5 173
+  name: EL3A
+  type: BASE
+  base: ELA
+omega-base:
+  level: level-4
+  pos: Area3 39965 55 6 39969 59 10
+  holoPos: Area3 39967 50.5 8
+  respawn: Area3 39967 47.5 8
+  name: Omega基地
+  type: BASE
+  base: OMG
+hotel-base:
+  level: level-5
+  pos: Area3 50142 119 245 50146 123 249
+  holoPos: Area3 50144 117.5 247
+  respawn: Area3 50144 114.5 247
+  name: 家政服务基地
+  type: BASE
+bunker-entrance:
+  level: level-10
+  pos: Area3 100331 6 -310 100335 10 -306
+  holoPos: Area3 100333 7.5 -308
+  respawn: Area3 100333 4.5 -308
+  name: 地堡入口
+  type: NORMAL
+unnumbered-barn:
+  level: level-10
+  pos: Area3 99949 6 -190 99953 9 -186
+  holoPos: Area3 99951 9 -188
+  respawn: Area3 99951 6 -188
+  name: 未编号谷仓
+  type: NORMAL
+shengguang:
+  level: level-10
+  pos: Area3 99952 6 303 99956 9 307
+  holoPos: Area3 99954 9 305
+  respawn: Area3 99954 6 305
+  name: “圣光”辖区
+  type: NORMAL
+beta-base:
+  level: level-11
+  pos: Area4 110052 -36 165 110056 -32 169
+  holoPos: Area4 110054 -41.5 167
+  respawn: Area4 110054 -44.5 167
+  name: Beta基地
+  type: BASE
+fountain-camp:
+  level: level-11
+  pos: Area4 110206 -36 329 110210 -32 333
+  holoPos: Area4 110208 -33.5 331
+  respawn: Area4 110208 -36.5 331
+  name: 喷泉营地
+  type: NORMAL
+lake-road:
+  level: level-11
+  pos: Area4 110583 -35 491 110587 -32 495
+  holoPos: Area4 110585 -32 493
+  respawn: Area4 110585 -35 493
+  name: 湖边小道
+  type: NORMAL
+ship-corner:
+  level: level-17
+  pos: Area4 170134 -7 73 170138 -4 77
+  holoPos: Area4 170136 -4 75
+  respawn: Area4 170136 -7 75
+  name: 舰船拐角
+  type: NORMAL
+rest-area:
+  level: level-19
+  pos: Area4 190215 24 70 190219 28 74
+  holoPos: Area4 190217 27 72
+  respawn: Area4 190217 24 72
+  name: 歇脚处
+  type: NORMAL
+past-illusion:
+  level: level-15
+  pos: Area4 149658 42 389 149662 46 393
+  holoPos: Area4 149660 43.5 391
+  respawn: Area4 149660 40.5 391
+  name: 昔日幻像
+  type: NORMAL
+warehouse-highlands:
+  level: level-20
+  pos: Area4 200054 21 81 200058 54 85
+  holoPos: Area4 200056 25 83
+  respawn: Area4 200056 22 83
+  name: 仓库高处
+  type: NORMAL
+temporary-residence:
+  level: level-22
+  pos: Area4 220165 121 309 220169 125 313
+  holoPos: Area4 220167 124 311
+  respawn: Area4 220167 121 311
+  name: 暂居点
+  type: NORMAL
+overlook-point:
+  level: level-22
+  pos: Area4 220062 110 346 220066 114 350
+  holoPos: Area4 220064 113 348
+  respawn: Area4 220064 110 348
+  name: 俯瞰点
+  type: NORMAL
+stormstone-fortress:
+  level: level-28
+  pos: Area5 280194 12 133 280198 16 137
+  holoPos: Area5 280196 15 135
+  respawn: Area5 280196 12 135
+  name: 嵐石要塞
+  type: NORMAL
+dining-point:
+  level: level-31
+  pos: Area5 310071 2 79 310075 6 83
+  holoPos: Area5 310073 3.5 81
+  respawn: Area5 310073 0.5 81
+  name: 用餐点
+  type: NORMAL
+spiral-stairs:
+  level: level-33
+  pos: Area5 330030 2 177 330034 6 181
+  holoPos: Area5 330032 5 179
+  respawn: Area5 330032 2 179
+  name: 螺旋阶梯
+  type: NORMAL
+mall-corner:
+  level: level-33
+  pos: Area5 330017 2 12 330021 6 16
+  holoPos: Area5 330019 5 14
+  respawn: Area5 330019 2 14
+  name: 商场角落
+  type: NORMAL
+pavilion-entrance:
+  level: level-43
+  pos: Area5 430055 2 51 430059 6 55
+  holoPos: Area5 430057 4.5 53
+  respawn: Area5 430057 1.5 53
+  name: 展馆入口
+  type: NORMAL
+empty-hall:
+  level: level-43
+  pos: Area5 429965 2 -43 429969 6 -39
+  holoPos: Area5 429967 3.5 -41
+  respawn: Area5 429967 0.5 -41
+  name: 空荡的大厅
+  type: NORMAL
+road-start:
+  level: level-45
+  pos: Area5 450142 58 179 450146 62 183
+  holoPos: Area5 450144 -44 181
+  respawn: Area5 450144 -47 181
+  name: 路途起点
+  type: NORMAL
+company-entrance:
+  level: level-45
+  pos: Area5 450296 -37 190 450300 -33 194
+  holoPos: Area5 450298 -98.5 192
+  respawn: Area5 450298 -101.5 192
+  name: 公司入口
+  type: NORMAL
+water-source:
+  level: level-46
+  pos: Area5 460051 13 138 460055 16 142
+  holoPos: Area5 460053 15 140
+  respawn: Area5 460053 12 140
+  name: 水源旁
+  type: NORMAL
+sand-ruins:
+  level: level-46
+  pos: Area5 460224 22 128 460228 25 132
+  holoPos: Area5 460226 22 130
+  respawn: Area5 460226 19 130
+  name: 沙中废墟
+  type: NORMAL
+kitchen:
+  level: level-53
+  pos: Area6 530004 1 9 530006 5 11
+  holoPos: Area6 530004 -4.5 11
+  respawn: Area6 530004 -7.5 11
+  name: 厨房
+  type: NORMAL
+storage-room:
+  level: level-53
+  pos: Area6 530029 -3 10 530033 0 14
+  holoPos: Area6 530031 -2 12
+  respawn: Area6 530031 -5 12
+  name: 储藏室
+  type: NORMAL
+storage-area:
+  level: level-58
+  pos: Area6 580053 55 2 580057 58 6
+  holoPos: Area6 580055 58 4
+  respawn: Area6 580055 55 4
+  name: 储藏室
+  type: NORMAL
+indoor-pool:
+  level: level-58
+  pos: Area6 580200 55 -67 580204 59 -63
+  holoPos: Area6 580202 55.5 -65
+  respawn: Area6 580202 52.5 -65
+  name: 室内泳池
+  type: NORMAL
+level-0:
+  level: level-0
+  pos: Area0 -7 15 18 -3 18 22
+  holoPos: Area0 -5 18 20
+  respawn: Area0 -6 14 9
+  name: 昏黄空间
+  type: NORMAL

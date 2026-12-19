@@ -1,0 +1,29 @@
+default:
+  display:
+    current: "<#F2F5FA>"
+    short: "<#F2F5FA>"
+  name: "白色"
+  desc: "默认名字颜色。"
+  get: "自动获得"
+  condition: "true"
+  priority: 0
+
+gold:
+  display:
+    current: "<gradient:#cfae6e:#e4e4ad>"
+    short: "<#DFBD7C>"
+  name: "金色"
+  desc: "金色名字颜色。"
+  get: "VIP 玩家自动获得。"
+  condition: "perm group.vip"
+  priority: 10
+
+aqua:
+  display:
+    current: "<gradient:#ade4e4:#bfeaea>"
+    short: "<#84D1CB>"
+  name: "天蓝色"
+  desc: "天蓝色名字颜色。"
+  get: "通过特定成就解锁。"
+  condition: "perm group.aqua"
+  priority: 5

@@ -1,27 +1,43 @@
 package io.github.zzzyyylllty.chotentech.listener
 
 import io.github.zzzyyylllty.chotentech.data.getHealConfigFromYaml
+import io.github.zzzyyylllty.chotentech.data.getConsumableConfig
 import io.github.zzzyyylllty.chotentech.data.getSurgeryConfig
 import io.github.zzzyyylllty.chotentech.function.bleedout.BleedoutManager
+import io.github.zzzyyylllty.chotentech.function.MedkitAnimation
 import io.github.zzzyyylllty.chotentech.function.HealingManager
-import io.github.zzzyyylllty.chotentech.function.HealingPhase
 import io.github.zzzyyylllty.chotentech.function.PostReason
+import io.github.zzzyyylllty.chotentech.function.MedicinalVariant
 import io.github.zzzyyylllty.chotentech.function.surgery.SurgeryManager
 import io.github.zzzyyylllty.chotentech.util.toComponent
 import io.github.zzzyyylllty.sertraline.Sertraline
-import org.bukkit.GameMode
-import org.bukkit.entity.LivingEntity
+import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import org.bukkit.event.block.Action
-import org.bukkit.event.entity.EntityDamageByEntityEvent
-import org.bukkit.event.entity.EntityDamageEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerItemHeldEvent
-import org.bukkit.event.player.PlayerMoveEvent
+import org.bukkit.event.player.PlayerQuitEvent
+import org.bukkit.event.player.PlayerToggleSprintEvent
 import org.bukkit.inventory.EquipmentSlot
 import taboolib.common.platform.event.EventPriority
 import taboolib.common.platform.event.SubscribeEvent
 import taboolib.module.nms.getItemTag
+import java.util.UUID
+
+// Vanilla repeats right-click interactions every four ticks while the button is held.
+private val lastMedicalRightClick = mutableMapOf<UUID, Int>()
+
+internal fun isNewMedicalRightClick(player: Player): Boolean {
+    val now = Bukkit.getCurrentTick()
+    val last = lastMedicalRightClick.put(player.uniqueId, now)
+    return last == null || now - last > 5
+}
+
+@SubscribeEvent
+fun clearMedicalRightClick(event: PlayerQuitEvent) {
+    lastMedicalRightClick.remove(event.player.uniqueId)
+    MedkitAnimation.stopConsumable(event.player)
+}
 
 @SubscribeEvent
 fun onUseMedicalItem(event: PlayerInteractEvent) {
@@ -29,7 +45,6 @@ fun onUseMedicalItem(event: PlayerInteractEvent) {
     if (event.hand != EquipmentSlot.HAND) return
 
     val player = event.player
-//    if (player.gameMode == GameMode.CREATIVE || player.gameMode == GameMode.SPECTATOR) return
 
     val item = event.item ?: return
     val sertralineId = Sertraline.api().getId(item) ?: return
@@ -48,17 +63,18 @@ fun onUseMedicalItem(event: PlayerInteractEvent) {
         return
     }
 
+    if (getConsumableConfig(sertralineId) != null) return
+
     val durability = sData["durability"]?.let {
         it.asDouble() ?: it.asString()?.toDoubleOrNull()
     } ?: return
     val maxDurability = sData["maxdurability"]?.let {
         it.asDouble() ?: it.asString()?.toDoubleOrNull()
     } ?: durability
-    // 缺配置时以前是静默 return：物品有耐久、玩家也点了，却什么都不发生。
-    // 典型来源是 itemoutputnames / itemoutputtiers 里有、medkit.yml 里没有的孤儿条目。
     val config = getHealConfigFromYaml(sertralineId, durability, maxDurability) ?: run {
-        player.sendActionBar("<#E08A98>该医疗物品缺少 medkit.yml 配置：<#EFDF8F>$sertralineId".toComponent())
-        io.github.zzzyyylllty.chotentech.util.devLog("[Medkit] 物品 $sertralineId 没有 medkit.yml 条目，已拒绝使用")
+        if (MedicinalVariant.find(sertralineId)?.family == "kit") {
+            player.sendActionBar("<#E08A98>该医疗包缺少 medkit.yml 配置：<#EFDF8F>$sertralineId".toComponent())
+        }
         return
     }
 
@@ -70,96 +86,69 @@ fun onUseMedicalItem(event: PlayerInteractEvent) {
         return
     }
 
-    // Pitch check: looking too far up = can't enter healing
-    if (player.pitch < -80f) {
-        player.sendActionBar("<#E08A98>请先低头再进入治疗模式".toComponent())
+    if (!isNewMedicalRightClick(player)) return
+    if (HealingManager.isHealing(player.uniqueId)) {
+        HealingManager.cancel(player, PostReason.CANCELLED)
         return
     }
-
     HealingManager.enter(player, config, item)
 }
 
-// ======= Cancel conditions =======
-
-@SubscribeEvent
-fun onHealingMove(event: PlayerMoveEvent) {
-    val player = event.player
-    val state = HealingManager.getState(player.uniqueId) ?: return
-    if (state.phase == HealingPhase.POST) return
-
-    // PRE phase: only pitch-look-up cancels
-    if (state.phase == HealingPhase.PRE) {
-        if (player.pitch < -80f) {
-            HealingManager.cancel(player, PostReason.CANCELLED)
-        }
-        return
-    }
-
-    val cancel = state.config.cancelHeal
-
-    // Pitch > 80 (looking up) cancels
-    if (player.pitch < -80f) {
-        HealingManager.cancel(player, PostReason.CANCELLED)
-        return
-    }
-
-    // Walk cancel
-    if (cancel.contains("walk") && event.hasExplicitlyChangedPosition()) {
-        HealingManager.cancel(player, PostReason.CANCELLED)
-        return
-    }
-
-    // Sprint cancel
-    if (cancel.contains("sprint") && player.isSprinting) {
-        HealingManager.cancel(player, PostReason.CANCELLED)
-        return
-    }
-
-    // Jump cancel: upward movement while not on ground
-    if (cancel.contains("jump") && event.to.y > event.from.y && !player.isOnGround) {
-        HealingManager.cancel(player, PostReason.CANCELLED)
-        return
+@SubscribeEvent(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+fun onHealingSprint(event: PlayerToggleSprintEvent) {
+    if (event.isSprinting && HealingManager.isInHealingOrPost(event.player.uniqueId)) {
+        event.isCancelled = true
     }
 }
 
-@SubscribeEvent
-fun onHealingAttacked(event: EntityDamageByEntityEvent) {
-    if (event.entity !is Player) return
-    val player = event.entity as Player
-    val state = HealingManager.getState(player.uniqueId) ?: return
-    if (state.phase == HealingPhase.POST) return
-    if (!state.config.cancelHeal.contains("attack")) return
+private fun medicalSlot(uuid: UUID): Int? =
+    HealingManager.getState(uuid)?.slot ?: SurgeryManager.getState(uuid)?.slot ?: MedkitAnimation.lockedConsumableSlot(uuid)
 
-    // 箭 / 投掷物 / 烟花是 Projectile 而不是 LivingEntity：只判 LivingEntity 会让弓弩命中
-    // 不打断治疗，与「被攻击就中断」的语义不符。
-    if (event.damager is LivingEntity || event.damager is org.bukkit.entity.Projectile) {
-        HealingManager.cancel(player, PostReason.CANCELLED)
-    }
-}
-
-
-
-@SubscribeEvent(priority = EventPriority.MONITOR, ignoreCancelled = true)
-fun onHealingFallDamage(event: EntityDamageEvent) {
-    if (event.entity !is Player) return
-    val player = event.entity as Player
-    val state = HealingManager.getState(player.uniqueId) ?: return
-    if (state.phase == HealingPhase.POST) return
-    if (!state.config.cancelHeal.contains("fall")) return
-    if (event.cause != EntityDamageEvent.DamageCause.FALL) return
-
-    HealingManager.cancel(player, PostReason.CANCELLED)
-}
-
-@SubscribeEvent
+@SubscribeEvent(priority = EventPriority.LOWEST)
 fun onHealingSwitchItem(event: PlayerItemHeldEvent) {
     val player = event.player
-    if (!HealingManager.isInHealingOrPost(player.uniqueId) &&
-        !SurgeryManager.isInSurgeryOrPost(player.uniqueId)) return
+    if (HealingManager.isInHealingOrPost(player.uniqueId) || MedkitAnimation.lockedConsumableSlot(player.uniqueId) != null) {
+        event.isCancelled = true
+        return
+    }
+    if (!SurgeryManager.isInSurgeryOrPost(player.uniqueId)) return
     event.isCancelled = true
-    // 手术中途换手会直接让手术刀离手，这里一并拦掉。
-    player.sendActionBar(
-        if (SurgeryManager.isInSurgeryOrPost(player.uniqueId)) "<#E08A98>手术中，无法切换物品".toComponent()
-        else "<#E08A98>治疗中，无法切换物品".toComponent()
-    )
+    player.sendActionBar("<#E08A98>手术中，无法切换物品".toComponent())
+}
+
+@SubscribeEvent(priority = EventPriority.LOWEST)
+fun onHealingSwap(event: org.bukkit.event.player.PlayerSwapHandItemsEvent) {
+    if (medicalSlot(event.player.uniqueId) != null) event.isCancelled = true
+}
+
+@SubscribeEvent(priority = EventPriority.LOWEST)
+fun onHealingDrop(event: org.bukkit.event.player.PlayerDropItemEvent) {
+    val player = event.player
+    if (MedkitAnimation.lockedConsumableSlot(player.uniqueId) != null || SurgeryManager.isInSurgeryOrPost(player.uniqueId)) {
+        event.isCancelled = true
+        return
+    }
+    val state = HealingManager.getState(player.uniqueId) ?: return
+    if (event.itemDrop.itemStack.isSimilar(state.item) || event.itemDrop.itemStack.isSimilar(player.inventory.itemInOffHand))
+        event.isCancelled = true
+}
+
+@SubscribeEvent(priority = EventPriority.LOWEST)
+fun onHealingInventory(event: org.bukkit.event.inventory.InventoryClickEvent) {
+    val slot = medicalSlot(event.whoClicked.uniqueId) ?: return
+    if ((event.clickedInventory is org.bukkit.inventory.PlayerInventory && (event.slot == slot || event.slot == 40)) ||
+        event.hotbarButton == slot || event.click == org.bukkit.event.inventory.ClickType.SWAP_OFFHAND ||
+        event.action == org.bukkit.event.inventory.InventoryAction.COLLECT_TO_CURSOR ||
+        (event.isShiftClick && event.clickedInventory !is org.bukkit.inventory.PlayerInventory)) {
+        event.isCancelled = true
+    }
+}
+
+@SubscribeEvent(priority = EventPriority.LOWEST)
+fun onHealingDrag(event: org.bukkit.event.inventory.InventoryDragEvent) {
+    val slot = medicalSlot(event.whoClicked.uniqueId) ?: return
+    if (event.rawSlots.any { raw ->
+        event.view.getInventory(raw) is org.bukkit.inventory.PlayerInventory &&
+            event.view.convertSlot(raw).let { it == slot || it == 40 }
+    }) event.isCancelled = true
 }

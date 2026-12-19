@@ -1,0 +1,105 @@
+DaoGe:
+  name: "<#DFBD7C>刀哥"
+  items:
+    # Lv.1 - 美食
+    barbecue:
+      id: sertraline:barbecue
+      buy: point:32
+      sell: point:13
+    cooked_porkchop:
+      id: sertraline:cooked_porkchop
+      buy: point:16
+      sell: point:6
+    cooked_beef:
+      id: sertraline:cooked_beef
+      buy: point:17
+      sell: point:7
+    cooked_chicken:
+      id: sertraline:cooked_chicken
+      buy: point:16
+      sell: point:6
+    cooked_mutton:
+      id: sertraline:cooked_mutton
+      buy: point:16
+      sell: point:7
+    # Lv.1 - 掉落物收购
+    bone:
+      id: sertraline:bone
+      sell: point:1
+    hound_paw:
+      id: sertraline:hound_paw
+      sell: point:2
+    spider_silk:
+      id: sertraline:spider_silk
+      sell: point:6
+    scale:
+      id: sertraline:scale
+      sell: point:2
+    smilers_head:
+      id: sertraline:smilers_head
+      sell: point:12
+    dullers_core:
+      id: sertraline:dullers_core
+      sell: point:32
+    # Lv.2 - 刀剑
+    bronze_sword:
+      id: sertraline:bronze_sword
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:200
+    iron_sword:
+      id: sertraline:iron_sword
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:800
+    iron_chestplate:
+      id: sertraline:iron_chestplate
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:960
+    medium_rare_steak:
+      id: sertraline:medium_rare_steak
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:34
+    taco:
+      id: sertraline:taco
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: point:30
+    # Lv.3 - 钢制装备
+    steel_sword:
+      id: sertraline:steel_sword
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      buy: point:1500
+    steel_chestplate:
+      id: sertraline:steel_chestplate
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      buy: point:1800
+    # Lv.3 - 解锁商品
+    katana:
+      id: sertraline:katana
+      requirements:
+        - mode: quest
+          value: RunningToTheNight
+          display: "需要完成任务「向着夜奔跑」"
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: point:48

@@ -1,41 +1,42 @@
 almond_bandage:
   xbuilder:
     name: "<!i><#AAAAAA>杏仁绷带<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)"
-    material: BEETROOT
+    material: PAPER
     item-model: "kangelitem:almond_bandage"
+  minecraft:
+    max_stack_size: 4
   sertraline:
     tier: C
-    type: food
+    type: medicinal
+    tag: [medicinal, consumable]
     lore-format: default
     vals:
       lore: |
         浸润杏仁水的绷带，相比未经处理的绷带疗效更佳。
+        治疗一个小出血，并恢复20点生命（最高至最大生命的75%）。
       graylore: |
         如果实在没吃的也可以试试吃这个?
         好吧，别想了，吃不了的。
-
-        <!i><gray>治疗10%血量，20%外伤，5%内伤。
-        <!i><gray>最高治疗至最大外伤的95%，最大内伤的80%。
     vars:
       maxdurability: 1
       durability: 1
 sterile_bandage:
   xbuilder:
     name: "<!i><#AAAAAA>军用消毒绷带<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)"
-    material: BEETROOT
-    item-model: "kangelitem:bandage"
+    material: PAPER
+    item-model: "kangelitem:sterile_bandage"
+  minecraft:
+    max_stack_size: 4
   sertraline:
     tier: B
-    type: food
+    type: medicinal
+    tag: [medicinal, consumable]
     lore-format: default
     vals:
       lore: |
         军用的纱布绷带，经过了高温灭菌处理。
-        用于治疗较弱的伤势。
+        治疗一个小出血，并恢复12点生命（最高至最大生命的75%）。
         可使用三次。
-
-        <!i><gray>治疗15%外伤。
-        <!i><gray>最高治疗至最大外伤的85%。
       graylore: |
         味道很好闻。
     vars:
@@ -44,24 +45,82 @@ sterile_bandage:
 bandage:
   xbuilder:
     name: "<!i><#AAAAAA>绷带<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)"
-    material: BEETROOT
+    material: PAPER
     item-model: "kangelitem:bandage"
+  minecraft:
+    max_stack_size: 4
   sertraline:
     tier: B
-    type: food
+    type: medicinal
+    tag: [medicinal, consumable]
     lore-format: default
     vals:
       lore: |
         简易的绷带。
         请不要将绷带在身上缠满。
-
-        <!i><gray>治疗10%外伤。
-        <!i><gray>最高治疗至最大外伤的85%。
+        治疗一个小出血，并恢复5点生命（最高至最大生命的75%）。
       graylore: |
         这些绳子...
     vars:
       maxdurability: 1
       durability: 1
+f0_tourniquet:
+  xbuilder:
+    name: "<!i><#d9bd78>F0止血带<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)"
+    material: PAPER
+    item-model: "kangelitem:f0_tourniquet"
+  minecraft:
+    max_stack_size: 1
+  sertraline:
+    tier: A
+    type: medicinal
+    tag: [medicinal, consumable]
+    lore-format: default
+    vals:
+      lore: |
+        采用高强度织带与旋杆结构的止血带。
+        使用4秒；优先处理一个大出血，否则处理一个小出血。
+    vars:
+      maxdurability: 1
+      durability: 1
+knife_hemostatic:
+  xbuilder:
+    name: "<!i><#bda982>Knife止血带<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)"
+    material: PAPER
+    item-model: "kangelitem:knife_hemostatic"
+  minecraft:
+    max_stack_size: 1
+  sertraline:
+    tier: A
+    type: medicinal
+    tag: [medicinal, consumable]
+    lore-format: default
+    vals:
+      lore: |
+        带快扣和收紧拉片的止血带，只能处理一个大出血。
+        使用2秒。
+    vars:
+      maxdurability: 3
+      durability: 3
+jeff_tourniquet:
+  xbuilder:
+    name: "<!i><#83b7a4>Jeff止血剂<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)"
+    material: PAPER
+    item-model: "kangelitem:jeff_tourniquet"
+  minecraft:
+    max_stack_size: 1
+  sertraline:
+    tier: A
+    type: medicinal
+    tag: [medicinal, consumable]
+    lore-format: default
+    vals:
+      lore: |
+        Jeff系列止血药剂，使用后优先处理一个大出血，否则处理一个小出血。
+        使用4秒。
+    vars:
+      maxdurability: 3
+      durability: 3
 sanity_salt:
   xbuilder:
     name: "<!i><#FF55FF>锂盐<reset> (${var:durabilityAsIn}$/${var:maxdurability}$)"

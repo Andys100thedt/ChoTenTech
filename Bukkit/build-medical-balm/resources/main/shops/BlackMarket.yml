@@ -1,0 +1,277 @@
+BlackMarket:
+  name: "<#2A2F3A>黑市"
+
+  level:
+    1:
+      - type: level
+        level: main
+        value: 5
+      - type: affection
+        affection: BlackMarket
+        value: 5
+    2:
+      - type: level
+        level: main
+        value: 15
+      - type: affection
+        affection: BlackMarket
+        value: 10
+      - type: quota
+        balance: point
+        value: 5000
+
+  items:
+    # ════════════════════════════════════════
+    # 军火（贸易点）
+    # ════════════════════════════════════════
+    gunpowder_kangel:
+      id: sertraline:gunpowder_kangel
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy:
+        - currency: point
+          amount: 60
+      sell:
+        - currency: point
+          amount: 24
+      limit:
+        player: 2
+        player-reset: 24h
+
+    gunpowder_player:
+      id: sertraline:gunpowder_player
+      buy:
+        - currency: point
+          amount: 30
+      sell:
+        - currency: point
+          amount: 12
+
+    gunpowder_rain:
+      id: sertraline:gunpowder_rain
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy:
+        - currency: point
+          amount: 60
+      sell:
+        - currency: point
+          amount: 24
+      limit:
+        player: 2
+        player-reset: 24h
+
+    thermite:
+      id: sertraline:thermite
+      buy:
+        - currency: point
+          amount: 20
+      sell:
+        - currency: point
+          amount: 8
+
+    atomic_gunpowder:
+      id: sertraline:atomic_gunpowder
+      buy:
+        - currency: point
+          amount: 32
+      sell:
+        - currency: point
+          amount: 13
+
+    6ch_grenade:
+      id: sertraline:6ch_grenade
+      buy:
+        - currency: point
+          amount: 20
+      sell:
+        - currency: point
+          amount: 8
+
+    shakalaka_grenade:
+      id: sertraline:shakalaka_grenade
+      buy:
+        - currency: point
+          amount: 35
+      sell:
+        - currency: point
+          amount: 14
+
+    b_shakalaka_grenade:
+      id: sertraline:b_shakalaka_grenade
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy:
+        - currency: point
+          amount: 75
+      sell:
+        - currency: point
+          amount: 30
+      limit:
+        player: 1
+        player-reset: 24h
+
+    hqlm_petrol:
+      id: sertraline:hqlm_petrol
+      buy:
+        - currency: point
+          amount: 18
+      sell:
+        - currency: point
+          amount: 7
+
+    firesalt_petrol:
+      id: sertraline:firesalt_petrol
+      buy:
+        - currency: point
+          amount: 32
+      sell:
+        - currency: point
+          amount: 13
+
+    strong_firesalt_petrol:
+      id: sertraline:strong_firesalt_petrol
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy:
+        - currency: point
+          amount: 70
+      sell:
+        - currency: point
+          amount: 28
+      limit:
+        player: 2
+        player-reset: 24h
+
+    frontroad_grenade:
+      id: sertraline:frontroad_grenade
+      buy:
+        - currency: point
+          amount: 19
+      sell:
+        - currency: point
+          amount: 8
+
+    endroad_grenade:
+      id: sertraline:endroad_grenade
+      buy:
+        - currency: point
+          amount: 33
+      sell:
+        - currency: point
+          amount: 13
+
+    nizxc_flash:
+      id: sertraline:nizxc_flash
+      buy:
+        - currency: point
+          amount: 6
+      sell:
+        - currency: point
+          amount: 2
+
+    zx_stun:
+      id: sertraline:zx_stun
+      buy:
+        - currency: point
+          amount: 6
+      sell:
+        - currency: point
+          amount: 2
+
+    ice_stun:
+      id: sertraline:ice_stun
+      buy:
+        - currency: point
+          amount: 6
+      sell:
+        - currency: point
+          amount: 2
+
+    shengguang_grenade:
+      id: sertraline:shengguang_grenade
+      buy:
+        - currency: point
+          amount: 6
+      sell:
+        - currency: point
+          amount: 2
+
+    # ════════════════════════════════════════
+    # 磁带货币商品（磁带币）
+    # ════════════════════════════════════════
+    red_tape:
+      id: sertraline:red_tape
+      buy:
+        - currency: tape
+          amount: 100
+
+    blue_tape:
+      id: sertraline:blue_tape
+      buy:
+        - currency: tape
+          amount: 100
+
+    # ════════════════════════════════════════
+    # 以物易物：5 木头换 1 燧石
+    # ════════════════════════════════════════
+    flint:
+      id: sertraline:flint
+      buy:
+        - item: "sertraline:wood"
+          amount: 5
+      sell:
+        - item: "sertraline:wood"
+          amount: 2
+
+    # 多货币购买 + 动态定价
+    cola:
+      id: sertraline:cola
+      buy:
+        - currency: point
+          amount: 14
+          dynamic-pricing:
+            max: 20
+            min: 10
+
+    # ════════════════════════════════════════
+    # 旧物回收（仅收购，付现金）
+    # ════════════════════════════════════════
+    dust:
+      id: sertraline:dust
+      sell:
+        - currency: money
+          amount: 2
+
+    trash_bag:
+      id: sertraline:trash_bag
+      sell:
+        - currency: money
+          amount: 3
+
+    plastic:
+      id: sertraline:plastic
+      sell:
+        - currency: money
+          amount: 16
+
+    # ════════════════════════════════════════
+    # 礼包类商品
+    # ════════════════════════════════════════
+
+    # 2+1+1 随心配礼包
+    two_one_one_pack:
+      id: sertraline:diamond
+      type: giftpack
+      gift-pack: two_one_one
+      buy:
+        - currency: point
+          amount: 149

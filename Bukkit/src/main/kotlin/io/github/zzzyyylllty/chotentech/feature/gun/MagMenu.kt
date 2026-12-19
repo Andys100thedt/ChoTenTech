@@ -4,7 +4,6 @@ import io.github.zzzyyylllty.chotentech.feature.gun.item.appendEquipmentLore
 import io.github.zzzyyylllty.chotentech.feature.gun.item.magazineCapacityLore
 import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
 import org.bukkit.Bukkit
-import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.InventoryClickEvent
@@ -35,9 +34,6 @@ class MagMenuHolder : CTGunMenuHolder {
     private var backing: Inventory? = null
 
     var mode: MagMenuMode = MagMenuMode.NONE
-
-    /** 进入模式时的位置（移动超过 `magazine.interrupt-distance` 就退出模式）。 */
-    var modeStart: Location? = null
 
     /**
      * 打开菜单时绑定具体物品**身份**，防止同槽换成同 ID 弹匣后继续操作。
@@ -170,7 +166,7 @@ object MagMenu {
                 "检视弹匣",
                 true,
                 listOf(
-                    "<#A9B4C3>查看装填情况（读数可能有一档误差）",
+                    "<#A9B4C3>查看装填情况",
                     "<#A9B4C3>检视耗时 <#EFDF8F>${GunText.num(MagLoadingService.inspectSeconds(mag))}s",
                 ),
                 "",
@@ -187,7 +183,7 @@ object MagMenu {
                     listOf(
                         "<#A9B4C3>点击背包里的子弹即可压入一发",
                         "<#A9B4C3>再次点击本按钮退出模式",
-                        "<#6E7A8C>移动超过 ${GunText.num(GunSettings.magazine.interruptDistance)} 格会退出模式",
+                        "<#6E7A8C>移动不会退出模式",
                     ),
                 )
             } else {
@@ -217,7 +213,7 @@ object MagMenu {
                     listOf(
                         "<#A9B4C3>点击背包任意格即可退出一发到背包",
                         "<#A9B4C3>再次点击本按钮退出模式",
-                        "<#6E7A8C>移动超过 ${GunText.num(GunSettings.magazine.interruptDistance)} 格会退出模式",
+                        "<#6E7A8C>移动不会退出模式",
                     ),
                 )
             } else {
@@ -271,7 +267,7 @@ object MagMenu {
                 canInsert,
                 listOf(
                     "<#A9B4C3>连续压入，直到弹匣满或子弹用尽",
-                    "<#A9B4C3>每一步都可被移动 / 关菜单打断",
+                    "<#A9B4C3>关菜单可打断当前步骤",
                 ),
                 if (!notFull) "弹匣已满" else "背包里没有匹配 ${mag.caliber} 的子弹",
             ),
@@ -286,7 +282,7 @@ object MagMenu {
                     "<#DFBD7C>批量退出</#DFBD7C>",
                     listOf(
                         "<#A9B4C3>连续退出，直到弹匣空",
-                        "<#A9B4C3>每一步都可被移动 / 关菜单打断",
+                        "<#A9B4C3>关菜单可打断当前步骤",
                         "<#6E7A8C>点击执行",
                     ),
                 )
@@ -347,7 +343,6 @@ object MagMenu {
      */
     fun handleInventoryClick(player: Player, holder: MagMenuHolder, event: InventoryClickEvent) {
         if (holder.mode == MagMenuMode.NONE) return
-        if (!checkMode(player, holder)) return
 
         val clicked = event.clickedInventory ?: return
         if (clicked !== player.inventory) return
@@ -373,31 +368,9 @@ object MagMenu {
         }
     }
 
-    /**
-     * 校验模式是否还该继续：移动超过 `magazine.interrupt-distance` 就退出模式。
-     *
-     * @return false 表示刚退出了模式
-     */
-    fun checkMode(player: Player, holder: MagMenuHolder): Boolean {
-        if (holder.mode == MagMenuMode.NONE) return true
-        val start = holder.modeStart
-        if (start == null) {
-            holder.modeStart = player.location.clone()
-            return true
-        }
-        // 与读条中断同一个判定：先判换世界，再按水平距离比较
-        val limit = GunSettings.magazine.interruptDistance.coerceAtLeast(0.0)
-        val tooFar = exceedsHorizontalDistance(start, player.location, limit)
-        if (!tooFar) return true
-        exitMode(holder)
-        menuActionBar(player, "<#E08A98>移动过远，已退出压弹 / 退弹模式")
-        return false
-    }
-
     /** 结束压弹 / 退弹模式。 */
     fun exitMode(holder: MagMenuHolder) {
         holder.mode = MagMenuMode.NONE
-        holder.modeStart = null
     }
 
     // ==================== 内部 ====================
@@ -439,7 +412,6 @@ object MagMenu {
             MagMenuMode.NONE -> return
         }
         holder.mode = mode
-        holder.modeStart = player.location.clone()
         refresh(player, holder)
     }
 

@@ -47,7 +47,7 @@ object MagLoadingService {
 
     /**
      * 检视**手里这个弹匣物品**（弹匣菜单用；与枪械菜单的检视共用
-     * [MagazineCore.inspectTextOf] 的判定，所以两处读数规则完全一致）。
+     * [MagazineCore.inspectionCountText] 的判定，所以两处读数规则完全一致）。
      */
     fun inspectMagItem(player: Player, magItem: ItemStack, fromMenu: Boolean = false) {
         val mag = GunRegistry.magOf(magItem) ?: return
@@ -67,7 +67,8 @@ object MagLoadingService {
             return
         }
         if (GunRegistry.magOf(target)?.id != magId) return
-        GunText.prompt(player, MagazineCore.inspectText(player, target))
+        val state = GunStateManager.heldGunSnapshot(player)?.gunState?.jam?.let { it > 0 } ?: false
+        GunHud.showMagazineInspection(player, GunRegistry.magOf(target), MagazineCore.readAmmo(target), fault = state)
         GunHud.update(player)
     }
 

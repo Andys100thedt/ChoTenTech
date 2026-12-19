@@ -39,10 +39,6 @@
   max_darkness                   | 阴暗上限              | 自定义                           | 默认: 100.0 (min=0.0, max=1000.0)
   max_custom_hunger              | 饱食度上限            | 自定义                           | 默认: 100.0 (min=0.0, max=1000.0)
   max_custom_saturation          | 饱和度上限            | 自定义                           | 默认: 100.0 (min=0.0, max=1000.0)
-  external_injury                | 外伤                  | 自定义                           | 默认: 100.0 (min=0.0, max=100.0)
-  internal_injury                | 内伤                  | 自定义                           | 默认: 100.0 (min=0.0, max=100.0)
-  external_injury_regen          | 外伤恢复              | 自定义                           | 默认: 0.0
-  internal_injury_regen          | 内伤恢复              | 自定义                           | 默认: 0.0
 
 ========== 战斗属性 ==========
 
@@ -125,7 +121,7 @@
 ========== 体力与恢复相关属性 ==========
 
   stamina_max                    | 体力上限              | 自定义                           | 默认: 100.0 (min=0.0, max=10000.0)
-  stamina_regen_multiplier       | 体力回复倍率          | 自定义                           | 默认: 1.0 (min=0.0)
+  stamina_regen                  | 体力回复倍率          | 自定义                           | 默认: 1.0 (min=0.0)
   health_regen_multiplier        | 生命回复倍率          | 自定义                           | 默认: 1.0 (min=0.0)
 
 ========== 基础值属性 (从配置加载) ==========

@@ -100,16 +100,16 @@
 | `magic` | 魔法 | `magic_attack_damage`, `magic_damage`, `magic_extra_damage`, `magic_damage_reduction` |
 | `fire` | 火焰 | `fire_attack_damage`, `fire_attack_chance`, `fire_extra_damage`, `fire_damage_reduction` |
 | `element` | 元素伤害 | `physical_defense`, `physical_extra_damage`, `physical_damage`, `burn_defense`, `burn_extra_damage`, `burn_damage`, `frost_defense`, `frost_extra_damage`, `frost_damage`, `shock_defense`, `shock_extra_damage`, `shock_damage`, `psychic_defense`, `psychic_extra_damage`, `psychic_damage`, `erosion_defense`, `erosion_extra_damage`, `erosion_damage`, `decay_defense`, `decay_extra_damage`, `decay_damage` |
-| `body` | 身体状态 | `max_sanity`, `sanity_regeneration`, `max_darkness`, `external_injury`, `internal_injury`, `external_injury_regen`, `internal_injury_regen` |
+| `body` | 身体状态 | `max_sanity`, `sanity_regeneration`, `max_darkness`, `toughness_head_max`, `toughness_body_max`, `toughness_stomach_max`, `toughness_larm_max`, `toughness_rarm_max`, `toughness_lleg_max`, `toughness_rleg_max`, `water_max`, `toughness_regen`, `toughness_head_regen`, `toughness_body_regen`, `toughness_stomach_regen`, `toughness_larm_regen`, `toughness_rarm_regen`, `toughness_lleg_regen`, `toughness_rleg_regen` |
 | `hunger` | 饥饿系统 | `max_custom_hunger`, `max_custom_saturation` |
-| `regen` | 恢复 | `stamina_regen_multiplier`, `health_regen_multiplier` |
+| `regen` | 恢复 | `stamina_regen`, `health_regen_multiplier`, `health_regen`, `natural_health_regen` |
 | `other` | 其他 | （无；空集合。未出现在上表的属性 ID 在分组展示时才归入 `other`） |
 
 ## 备注 / 注意事项
 
 - **`getCategory` 的匹配顺序**：`CATEGORY_IDS` 是 `mutableMapOf()` 构建后按 `CATEGORY_NAMES.keys` 初始化，遍历顺序即表顺序；`getCategory` 返回**第一个**包含该 ID 的分类。因此重复出现的 ID 只在**一个**分类下展示：例如 `attack_damage` 同时属于 `basic` 与 `combat`，但只会出现在 `basic`；`armor` / `armor_toughness` 同时属于 `basic` 与 `defense`，只会出现在 `basic`。因此"全部分类"视图的实际条数会少于分类表的名义总数，`categories` 的计数则是按各分类 ID 集合独立统计（可能重复计数）。
 - **`CATEGORY_IDS` 是惰性初始化**（`by lazy`），首次使用时构建。
-- **分类表与注册表的差异**：分类表是硬编码的；`AttributeManager.registerBuiltinAttributes()` 还注册了一些**不在分类表里**的属性（如 `jump_strength`、`mining_power`、`stamina_max`、`hand_stamina_max`、`hand_stamina_regen_multiplier`、`health_regen`、`weight_limit_multiplier`、`deny_move` 等）。这些属性在"全部分类"视图中会落到末尾的其它分组（`other` 分支只在 `category == null || category == "all"` 的 for 循环里按 `CATEGORY_NAMES` 顺序输出，`other` 也是 `CATEGORY_NAMES` 的 key，所以未被前面分类匹配到的 ID 会在 `---- 其他 (n) ----` 表头下显示）。
+- **分类表与注册表的差异**：分类表是硬编码的；`AttributeManager.registerBuiltinAttributes()` 还注册了一些**不在分类表里**的属性（如 `jump_strength`、`mining_power`、`stamina_max`、`hand_stamina_max`、`hand_stamina_regen`、`weight_limit`、`deny_move` 等）。这些属性在"全部分类"视图中会落到末尾的其它分组（`other` 分支只在 `category == null || category == "all"` 的 for 循环里按 `CATEGORY_NAMES` 顺序输出，`other` 也是 `CATEGORY_NAMES` 的 key，所以未被前面分类匹配到的 ID 会在 `---- 其他 (n) ----` 表头下显示）。
 - **`getAllAttributes` 的实现**：`ChoTenAttributeAPIImpl.getAllAttributes` = `attributeRegistry.keys.associateWith { getAttributeValue(player, it) }`，即遍历**全部已注册属性**读缓存值，因此输出条数取决于注册表规模，而非玩家身上是否有对应修饰符。
 - **私有工具方法**：`getAllAttributes(player: Player)`（第 235 行）与 `getCategory`（第 134 行）为私有辅助方法；前者当前无调用点（`showGrouped` 内直接调用 `ChoTenAttributeAPI.instance.getAllAttributes`），属遗留代码。
 - **异常处理**：`showGrouped` 内对 `getAllAttributes` 的调用用 `try/catch` 兜底为空 map，异常被静默吞掉，只会显示"该玩家无任何属性数据"。

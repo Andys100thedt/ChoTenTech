@@ -167,6 +167,7 @@ dependencies {
     compileOnly(files("$rootDir/libs/sertraline-platform-compat.jar"))
     compileOnly("org.geysermc.floodgate:api:2.2.4-SNAPSHOT")
     compileOnly("com.github.retrooper:packetevents-spigot:2.14.0")
+    compileOnly("org.joml:joml:1.10.8")
 //    compileOnly(files("$rootDir/libs/Se-common-3.8.19.4-api.jar"))
     compileOnly("de.oliver:FancyNpcs:2.7.0")
     compileOnly("de.oliver:FancyHolograms:2.9.1")

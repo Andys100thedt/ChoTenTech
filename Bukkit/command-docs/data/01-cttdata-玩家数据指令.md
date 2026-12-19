@@ -12,7 +12,7 @@
    `get` / `remove` / `set` / `clear` / `browse`。
    冷却数据是这张表里以 `cooldown.` 为前缀的键，单独提供 `getCooldown` / `setCooldown` / `removeCooldown` / `clearCooldown` 四个便捷入口。
 2. **结构化角色字段**（直接读写 `PlayerData` 对象的强类型字段）：
-   `sanity`（理智/压力/黑暗）、`hunger`（饥饿/饱食/消耗）、`nutrition`（营养四分项）、`injury`（内外伤）、`stamina`（耐力/手部耐力）。
+   `sanity`（理智/压力/黑暗）、`hunger`（饥饿/饱食/消耗）、`nutrition`（营养四分项）、`stamina`（耐力/手部耐力）。
 3. **关系与杂项**：`reputation`（势力声望）、`affection`（NPC 信任度）、`interfere`（干涉事件结果结算）、`warehouse`（仓库基础格数）、`hud`（临时 HUD 文本）、`editor`（编辑器模式开关）。
 
 > 源码顶部注释说明：本文件原本是两个独立命令对象（`ChoTenDataCommand`，header `chotentech-data`；和 `dataSubCommand.kt` 的 `DataCommand`，header `quetiapinedata`），两者都抢 `cttdata` 这个别名，注册顺序不同会让一半子命令"消失"。现已合并为单一对象，所有子命令与别名都在这里。
@@ -36,7 +36,6 @@
 | `/cttdata interfere <user> <interfereId> <level>` | 按干涉事件结果等级结算声望变化 | `chotentech.command.data` |
 | `/cttdata hunger <user> <type> <operation> <value>` | 修改饥饿/饱食/消耗 | `chotentech.command.data` |
 | `/cttdata nutrition <user> <type> <operation> <value>` | 修改谷/维/蛋白/脂肪 | `chotentech.command.data` |
-| `/cttdata injury <user> <type> <operation> <value>` | 修改外伤/内伤 | `chotentech.command.data` |
 | `/cttdata stamina <user> <type> <operation> <value>` | 修改耐力/手部耐力 | `chotentech.command.data` |
 | `/cttdata get <id>` | 查询自己某项原始数据 | `chotentech.command.data` |
 | `/cttdata get <id> <player>` | 查询指定玩家某项原始数据 | `chotentech.command.data` |
@@ -204,6 +203,13 @@
   4. 否则按 `formatReputationReport(player, config.name, level, changes)` 生成多行报告，逐行（跳过空行）发送给指令发送者。
 - **示例**：`/cttdata interfere Steve raid_boss FULL_SUCCESS`
 
+### `/cttdata water <user> <operation> <value>`
+- **用途**：设置、增加或扣除在线玩家的水分。
+- **参数**：`user` 为玩家名；`operation` 为 `=`、`+` 或 `-`；`value` 为有限小数。
+- **权限**：`chotentech.command.data`；玩家和控制台均可执行。
+- **行为说明**：同步执行，先同步水分上限，结果限制在 `0..最大水分`；水分恢复为正数时立即清除脱水、严重脱水及其计时。控制台也会收到实际结果。
+- **示例**：`/cttdata water Steve = 100`、`/cttdata water Steve + 25`、`/cttdata water Steve - 10`。
+
 ### `/cttdata hunger <user> <type> <operation> <value>`
 - **用途**：修改自定义饥饿/饱食/消耗数值。
 - **参数**：
@@ -231,20 +237,6 @@
 - **执行者要求**：玩家 / 控制台均可。
 - **行为说明**：读取/写入 `data.grain` / `data.vitamin` / `data.protein` / `data.fat`，均以 `max(final, 0.0)` 钳制；其余消息与 `hunger` 一致（未知类型提示 `未知的变量类型，可用: GRAIN VITAMIN PROTEIN FAT`）。
 - **示例**：`/cttdata nutrition Steve PROTEIN + 50.0`
-
-### `/cttdata injury <user> <type> <operation> <value>`
-- **用途**：修改外伤/内伤累计伤害值。
-- **参数**：
-  | 参数 | 类型/含义 | 是否必填 | 可选值/自动补全 |
-  |---|---|---|---|
-  | `user` | 目标玩家 | 是 | 玩家名 |
-  | `type` | 变量类型 | 是 | `EXTERNAL` `INTERNAL` |
-  | `operation` | 运算方式 | 是 | `+` `-` `=` |
-  | `value` | 小数 | 是 | `100.0` `50.0` `10.0` `1.0` `-10.0` |
-- **权限**：`chotentech.command.data`。
-- **执行者要求**：玩家 / 控制台均可。
-- **行为说明**：`EXTERNAL` → `data.externalInjury`，`INTERNAL` → `data.internalInjury`；写入前 `max(final, 0.0)`；未知类型提示 `未知的变量类型，可用: EXTERNAL INTERNAL`。
-- **示例**：`/cttdata injury Steve INTERNAL = 0.0`
 
 ### `/cttdata stamina <user> <type> <operation> <value>`
 - **用途**：修改耐力与手部耐力。
@@ -442,7 +434,7 @@
    - `editor` 用 `execute<Player>`，控制台直接无法执行；
    - `get`/`remove`/`clear`/`browse`/`getCooldown`/`removeCooldown`/`clearCooldown` 的**无 player 参数分支**会执行 `sender as? Player? ?: run { severeS(Player_Only_Command) }`，控制台会收到"仅玩家"提示并中止；
    - `set` / `setCooldown` **没有**自我分支，必须显式给出 `<player>`。
-3. **`hud`/`sanity`/`hunger`/`nutrition`/`injury`/`stamina` 走异步**（`submitAsync`），先改内存对象（`playerDataMap`/`PlayerData`），落盘由存档流程负责；`warehouse`/`reputation`/`affection`/`interfere` 为同步执行。
+3. **`hud`/`sanity`/`hunger`/`nutrition`/`stamina` 走异步**（`submitAsync`），先改内存对象（`playerDataMap`/`PlayerData`），落盘由存档流程负责；`warehouse`/`reputation`/`affection`/`interfere` 为同步执行。
 4. **`sanity` 的 `SANITYREGEN` 不在补全列表里**：补全只列出 `STRESS SANITY MAXSANITY DARKNESS MAXDARKNESS`，但代码分支里存在 `SANITYREGEN`，需手动输入。它不使用 `PlayerData` 直写，而是通过 `AttributeManager` 的固定 UUID 修饰符实现（覆盖式，不会叠加）。
 5. **`warehouse` 的 `reset` 也必须给 `value`**：`int("value")` 位于 `dynamic("action")` 之下且为必经节点，`reset` 时随便给一个整数即可（其值被忽略）。
 6. **`player()` 参数强转风险**：`hud`/`sanity`/`warehouse`/`reputation`/`affection`/`interfere` 都用 `context.player("user").castSafely<Player>()!!`，玩家解析不到时是 NPE 而非友好提示；`get`/`set`/`remove`/`clear`/`browse`/冷却系列用 `castSafely<Player>() ?: run { Player_Not_Exist }`，会正常提示。

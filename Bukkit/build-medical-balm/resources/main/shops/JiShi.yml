@@ -1,0 +1,111 @@
+JiShi:
+  name: "<#DFBD7C>技师"
+  items:
+    # Lv.1 - 后勤物资
+    iron_ingot:
+      id: sertraline:iron_ingot
+      buy: money:60
+      sell: money:24
+    coal:
+      id: sertraline:coal
+      buy: money:110
+      sell: money:44
+    flint:
+      id: sertraline:flint
+      buy: money:100
+      sell: money:40
+    bandage:
+      id: sertraline:bandage
+      buy: money:240
+      sell: money:96
+    sterile_bandage:
+      id: sertraline:sterile_bandage
+      buy: money:260
+      sell: money:104
+    # Lv.1 - 掉落物收购
+    bone:
+      id: sertraline:bone
+      sell: money:14
+    hound_paw:
+      id: sertraline:hound_paw
+      sell: money:18
+    smilers_head:
+      id: sertraline:smilers_head
+      sell: money:120
+    scale:
+      id: sertraline:scale
+      sell: money:18
+    bursters_shell:
+      id: sertraline:bursters_shell
+      sell: money:280
+    dullers_core:
+      id: sertraline:dullers_core
+      sell: money:320
+    dullers_tissue:
+      id: sertraline:dullers_tissue
+      sell: money:320
+    deathmoths_mucus:
+      id: sertraline:deathmoths_mucus
+      sell: money:18
+    # Lv.2 - 材料
+    gold_ingot_medium:
+      id: sertraline:gold_ingot_medium
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:340
+    steel_ingot:
+      id: sertraline:steel_ingot
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:400
+    # Lv.2 - 装备
+    iron_sword:
+      id: sertraline:iron_sword
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:8000
+    iron_chestplate:
+      id: sertraline:iron_chestplate
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:9600
+    steel_sword:
+      id: sertraline:steel_sword
+      buy-requirements:
+        - mode: level
+          level: 2
+          display: 需要商人等级 Lv.2
+      buy: money:15000
+    # Lv.3 - 医疗
+    onefirst_medkit:
+      id: sertraline:onefirst_medkit
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+      limit:
+        player: 2
+        player-reset: 24h
+      buy: money:1500
+    # Lv.3 - 解锁商品
+    steel_chestplate:
+      id: sertraline:steel_chestplate
+      buy-requirements:
+        - mode: level
+          level: 3
+          display: 需要商人等级 Lv.3
+        - mode: quest
+          value: Capable
+          display: 需要完成任务「有能力的」
+      limit:
+        player: 1
+        player-reset: 24h
+      buy: money:18000

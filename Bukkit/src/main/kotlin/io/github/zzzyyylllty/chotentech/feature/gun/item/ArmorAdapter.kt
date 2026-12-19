@@ -1,6 +1,12 @@
 ﻿package io.github.zzzyyylllty.chotentech.feature.gun.item
 
+import io.github.zzzyyylllty.chotentech.data.BodyHitRegion
+import io.github.zzzyyylllty.chotentech.feature.gun.ArmorData
+import io.github.zzzyyylllty.chotentech.feature.gun.formatArmorCoverage
+import io.github.zzzyyylllty.chotentech.feature.gun.ArmorManager
 import io.github.zzzyyylllty.chotentech.feature.gun.GunConfigParser
+import io.github.zzzyyylllty.chotentech.util.minimessage.mmUtil
+import kotlin.math.roundToLong
 import io.github.zzzyyylllty.sertraline.data.AbstractSItem
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
@@ -25,15 +31,48 @@ fun armorAdapter(item: ItemStack, sItem: AbstractSItem, player: Player?): ItemSt
     }
     val result = item.setItemTag(tag, true)
     GunConfigParser.parseArmor(sItem.key, map)?.let { armor ->
-        result.appendEquipmentLore(
-            listOf(
-                equipmentStat("防御", equipmentNumber(armor.defense)),
-                equipmentStat("防护等级", equipmentNumber(armor.defenseLevel)),
-                equipmentStat("移速修正", equipmentNumber(armor.speed)),
-                equipmentStat("人机工效修正", equipmentNumber(armor.machineEfficiency)),
-                equipmentStat("耐久上限", equipmentNumber(armor.durability)),
-            ),
-        )
+        val slot = when (item.type.name.substringAfterLast('_')) {
+            "HELMET", "HEAD", "SKULL" -> "HEAD"
+            "CHESTPLATE", "ELYTRA" -> "BODY"
+            "LEGGINGS" -> "LEGS"
+            "BOOTS" -> "FEET"
+            else -> null
+        }
+        val material = map["materialName"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: when (armor.material.uppercase()) {
+                "CERAMIC" -> "陶瓷"
+                "DIAMOND" -> "钻石"
+                "IRON" -> "铁"
+                "STEEL" -> "钢"
+                "LEATHER" -> "皮革"
+                else -> armor.material
+            }
+        result.appendEquipmentLore(armorLore(armor, slot, mmUtil.escapeTags(material)))
     }
     return result
+}
+
+internal fun armorLore(armor: ArmorData, slot: String?, material: String): List<String> {
+    val coverage = if (!armor.partConfigured && slot == null) "随装备槽位" else {
+        formatArmorCoverage(BodyHitRegion.values().filter { region ->
+            if (armor.partConfigured) ArmorManager.matchesRegion(armor.part, region)
+            else ArmorManager.slotCovers(slot.orEmpty(), region.part)
+        }).joinToString("、").ifEmpty { "无" }
+    }
+    return listOf(
+        equipmentStat("材料", material),
+        equipmentStat("防护部位", coverage),
+        equipmentStat("防护等级", armorLevelText(armor.defenseLevel)),
+        equipmentStat("防御", equipmentNumber(armor.defense).trimEnd('0').trimEnd('.')),
+        equipmentStat("人机功效", equipmentNumber(armor.machineEfficiency) + "%"),
+        equipmentStat("移动速度", equipmentNumber(armor.speed) + "%"),
+    )
+}
+
+internal fun armorLevelText(defenseLevel: Double): String {
+    if (!defenseLevel.isFinite() || defenseLevel < 10.0) return "1"
+    val level = (defenseLevel / 10.0).roundToLong()
+    // 在原始刻度上判断，避免 4.3 - 4 的浮点误差。
+    val remainder = defenseLevel % 10.0
+    return if (remainder >= 3.0 && remainder < 5.0) "$level+" else level.toString()
 }
